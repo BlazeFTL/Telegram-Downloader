@@ -64,7 +64,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -251,18 +253,26 @@ fun PhoneScreen(a: Auth) {
     var pick by remember { mutableStateOf(false) }
     var id by remember { mutableStateOf(if (Prefs.apiId != 0) Prefs.apiId.toString() else "") }
     var hash by remember { mutableStateOf(Prefs.apiHash) }
-    var showKeys by remember(needKeys) { mutableStateOf(needKeys || Tg.usingCustomKeys) }
+    var showKeys by remember { mutableStateOf(false) }
+    var keysErr by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val err by Tg.loginError.collectAsState()
-    LaunchedEffect(err) { if (err != null) busy = false }
+    val errSeq by Tg.loginErrorSeq.collectAsState()
+    LaunchedEffect(errSeq) { busy = false }
 
     val keysOk = (id.toIntOrNull() ?: 0) != 0 && hash.length >= 16
     val keysEmpty = id.isBlank() && hash.isBlank()
     val keysFine = if (needKeys) keysOk else (keysEmpty || keysOk)
-    val canGo = !busy && number.length >= 4 && keysFine
+    val canGo = !busy && number.length >= 4
 
     fun go() {
         if (!canGo) return
+        if (!keysFine) {
+            showKeys = true
+            keysErr = true
+            return
+        }
+        keysErr = false
         busy = true
         Tg.lastIso = country.iso
         Tg.lastNumber = number
@@ -300,33 +310,35 @@ fun PhoneScreen(a: Auth) {
                 },
                 placeholder = { Text("Phone number") }, singleLine = true,
                 modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { go() }),
             )
         }
-        if (needKeys) {
-            Spacer(Modifier.height(14.dp))
-            ApiKeysSection(true, showKeys, { showKeys = !showKeys }, id, { id = it }, hash, { hash = it })
-        }
         err?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Danger, fontSize = 13.sp) }
-        if (needKeys && !keysOk) {
-            Spacer(Modifier.height(8.dp))
-            Text("Enter api_id and api_hash to enable Continue.", color = Danger, fontSize = 13.sp)
-        }
         Spacer(Modifier.height(18.dp))
         Button(
             onClick = { go() }, enabled = canGo,
             modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = Green),
         ) { Text(if (busy) "Please wait…" else "Continue", fontWeight = FontWeight.SemiBold) }
+        if (keysErr && !keysFine) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (needKeys) "This build has no built-in keys. Add your api_id and api_hash below to log in."
+                else "Fill both api_id and api_hash, or clear both to use the built-in keys.",
+                color = Danger, fontSize = 13.sp,
+            )
+        }
         Spacer(Modifier.height(10.dp))
         Text(
             "Keep Telegram open to receive the code.", fontSize = 13.sp, color = Muted,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
-        if (!needKeys) {
-            Spacer(Modifier.height(12.dp))
-            ApiKeysSection(false, showKeys, { showKeys = !showKeys }, id, { id = it }, hash, { hash = it })
-        }
+        Spacer(Modifier.height(12.dp))
+        ApiKeysSection(
+            needKeys, showKeys, { showKeys = !showKeys },
+            id, { id = it; keysErr = false }, hash, { hash = it; keysErr = false },
+        )
     }
 
     if (pick) CountryPickerDialog(country, { country = it; pick = false }, { pick = false })

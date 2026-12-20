@@ -81,6 +81,7 @@ object Tg {
     var lastNumber = ""
 
     val loginError = MutableStateFlow<String?>(null)
+    val loginErrorSeq = MutableStateFlow(0)
 
     /** "Wrong number?": drop the pending login and start over from the phone screen. */
     fun changeNumber() {
@@ -142,6 +143,7 @@ object Tg {
                 submitPhone(p)
             } catch (e: Exception) {
                 loginError.value = e.message ?: "Could not send the phone number"
+                loginErrorSeq.value = loginErrorSeq.value + 1
             }
         }
     }
