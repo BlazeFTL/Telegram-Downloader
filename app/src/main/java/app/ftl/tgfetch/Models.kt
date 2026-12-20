@@ -54,6 +54,7 @@ fun mimeOf(name: String, mime: String?): String {
 }
 
 fun TdApi.Message.toMedia(): Media? {
+    if (selfDestructType != null) return null
     fun build(
         file: TdApi.File, name: String?, kind: Kind, mime: String?,
         mini: TdApi.Minithumbnail?, cap: TdApi.FormattedText?,

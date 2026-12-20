@@ -23,7 +23,7 @@ object Prefs {
         }
 
     var maxParallel: Int
-        get() = sp.getInt("max_parallel", 3)
+        get() = sp.getInt("max_parallel", 4)
         set(v) {
             sp.edit().putInt("max_parallel", v).apply()
         }

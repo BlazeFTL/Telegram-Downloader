@@ -211,8 +211,9 @@ object Downloads {
     private suspend fun begin(key: String) {
         val j = find(key) ?: return
         try {
-            val media = Tg.fetchMedia(j.chatId, j.messageId) ?: throw TdError(404, "File is no longer available")
-            val f = Tg.send(TdApi.GetFile().apply { fileId = media.fileId })
+            val fid = if (j.fileId != 0) j.fileId
+            else (Tg.fetchMedia(j.chatId, j.messageId) ?: throw TdError(404, "File is no longer available")).fileId
+            val f = Tg.send(TdApi.GetFile().apply { fileId = fid })
             if (find(key)?.status != Status.DOWNLOADING) return
             byFile[f.id] = key
             mutate(key) { it.copy(fileId = f.id, size = if (f.size > 0) f.size else it.size) }
@@ -262,6 +263,7 @@ object Downloads {
         if (j.status == Status.SAVING || j.status == Status.DONE) return
         byFile.remove(f.id)
         mutate(key) { it.copy(status = Status.SAVING, downloaded = if (f.size > 0) f.size else it.downloaded, speed = 0) }
+        pump()
         try {
             val res = withContext(Dispatchers.IO) { Saver.save(File(f.local.path), j.name, j.mime) }
             mutate(key) { it.copy(status = Status.DONE, savedUri = res.uri, speed = 0) }

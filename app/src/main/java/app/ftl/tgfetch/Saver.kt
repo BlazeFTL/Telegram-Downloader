@@ -6,8 +6,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 
-/** Moves a finished TDLib file into public Downloads/Telegram Downloader. */
+/** Moves a finished TDLib file into public Downloads/TG Downloader. */
 object Saver {
     class Result(val uri: String, val moved: Boolean)
 
@@ -27,6 +29,29 @@ object Saver {
         return f
     }
 
+    private fun copyFast(src: File, out: FileOutputStream) {
+        FileInputStream(src).use { fin ->
+            val inc = fin.channel
+            val size = inc.size()
+            val oc = out.channel
+            var pos = 0L
+            while (pos < size) {
+                val n = inc.transferTo(pos, size - pos, oc)
+                if (n <= 0L) break
+                pos += n
+            }
+            if (pos < size) {
+                inc.position(pos)
+                val buf = ByteArray(1 shl 20)
+                while (true) {
+                    val r = fin.read(buf)
+                    if (r < 0) break
+                    out.write(buf, 0, r)
+                }
+            }
+        }
+    }
+
     fun hasAllFilesAccess(): Boolean =
         Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
 
@@ -34,12 +59,12 @@ object Saver {
         require(src.exists()) { "Downloaded file is missing" }
         val safe = sanitize(name)
         if (hasAllFilesAccess()) {
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Telegram Downloader")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TG Downloader")
             dir.mkdirs()
             val dst = unique(dir, safe)
             val moved = src.renameTo(dst)
             if (!moved) {
-                src.inputStream().use { i -> dst.outputStream().use { o -> i.copyTo(o, 1 shl 20) } }
+                FileOutputStream(dst).use { copyFast(src, it) }
                 src.delete()
             }
             MediaScannerConnection.scanFile(Tg.app, arrayOf(dst.path), arrayOf(mime), null)
@@ -49,14 +74,14 @@ object Saver {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, safe)
             put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Telegram Downloader")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/TG Downloader")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: error("MediaStore insert failed")
         try {
-            val out = resolver.openOutputStream(uri) ?: error("Cannot open output stream")
-            out.use { o -> src.inputStream().use { i -> i.copyTo(o, 1 shl 20) } }
+            val pfd = resolver.openFileDescriptor(uri, "w") ?: error("Cannot open output stream")
+            pfd.use { p -> FileOutputStream(p.fileDescriptor).use { copyFast(src, it) } }
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             resolver.update(uri, values, null, null)

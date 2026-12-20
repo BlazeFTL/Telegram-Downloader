@@ -348,6 +348,7 @@ object Tg {
         val info = send(TdApi.GetMessageLinkInfo().apply { this.url = url })
         val msg = info.message
             ?: throw TdError(404, "Message not found. Join the chat first or check the link.")
+        if (msg.selfDestructType != null) throw TdError(403, "Self-destructing media can't be downloaded.")
         return msg.toMedia() ?: throw TdError(400, "That message has no downloadable file.")
     }
 }

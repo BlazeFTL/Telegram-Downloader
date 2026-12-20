@@ -59,7 +59,7 @@ class DownloadService : Service() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val title = if (idle || s.speed == 0L) "Telegram Downloader" else "Telegram Downloader · ${fmtSpeed(s.speed)}"
+        val title = if (idle || s.speed == 0L) "TG Downloader" else "TG Downloader · ${fmtSpeed(s.speed)}"
         val text = if (idle) "Starting…" else
             "${s.active} active · ${s.queued} queued" + if (s.eta >= 0) " · ${fmtEta(s.eta)} left" else ""
         return NotificationCompat.Builder(this, CH)

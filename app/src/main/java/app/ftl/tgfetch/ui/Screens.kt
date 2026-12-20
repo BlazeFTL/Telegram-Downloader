@@ -556,7 +556,7 @@ fun SettingsScreen() {
                 Text("How many files download at once. Each file already uses several connections inside TDLib.", fontSize = 13.sp, color = Muted)
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (1..5).forEach { n ->
+                    (1..6).forEach { n ->
                         FilterChip(
                             selected = parallel == n,
                             onClick = { parallel = n; Downloads.setMaxParallel(n) },
@@ -573,7 +573,7 @@ fun SettingsScreen() {
         item {
             Panel(Modifier.fillMaxWidth()) {
                 Text("Save location", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Text("Downloads/Telegram Downloader", color = Green, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                Text("Downloads/TG Downloader", color = Green, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (allFiles) "All-files access is on: finished files are moved instantly, no copy."
@@ -609,7 +609,7 @@ fun SettingsScreen() {
             }
         }
         item {
-            Text("Telegram Downloader ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+            Text("TG Downloader ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
         }
     }
 
