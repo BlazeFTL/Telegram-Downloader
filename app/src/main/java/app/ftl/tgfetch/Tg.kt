@@ -102,34 +102,23 @@ object Tg {
         Prefs.apiHash = ""
     }
 
-    /**
-     * Single entry point for phone sign-in. Blank/zero keys = use built-in (or already saved) keys.
-     * Restarts TDLib first when the keys changed, then sends the phone automatically.
-     */
-    fun beginLogin(phone: String, keyId: Int, keyHash: String) {
+    /** Saves keys from the one-time setup screen and starts TDLib. */
+    fun saveKeys(id: Int, hash: String) {
+        setCustomKeys(id, hash)
+        loginError.value = null
+        auth.value = Auth.Starting
+        start()
+    }
+
+    /** Phone sign-in: starts TDLib if needed, then sends the phone as soon as TDLib asks for it. */
+    fun beginLogin(phone: String) {
         loginError.value = null
         lastPhone = phone
-        val h = keyHash.trim()
-        var changed = false
-        if (keyId != 0 && h.length >= 16) {
-            if (keyId != Prefs.apiId || h != Prefs.apiHash) {
-                setCustomKeys(keyId, h)
-                changed = true
-            }
-        } else if (keyId == 0 && h.isEmpty() && usingCustomKeys && hasBuiltInKeys) {
-            clearCustomKeys()
-            changed = true
-        }
         pendingPhone = phone
         when {
             client == null -> {
                 auth.value = Auth.Starting
                 start()
-            }
-            changed -> {
-                restarting = true
-                auth.value = Auth.Starting
-                fire(TdApi.Close())
             }
             auth.value == Auth.Phone -> sendPendingPhone()
         }

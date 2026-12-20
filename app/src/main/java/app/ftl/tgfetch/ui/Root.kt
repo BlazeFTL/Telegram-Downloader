@@ -89,7 +89,8 @@ fun Root() {
     ) {
         when (val a = auth) {
             Auth.Starting -> Splash("Starting…")
-            Auth.NeedCredentials, Auth.Phone -> PhoneScreen(a)
+            Auth.NeedCredentials -> KeysSetupScreen()
+            Auth.Phone -> PhoneScreen()
             is Auth.Code, is Auth.Password -> AuthScreen(a)
             Auth.Ready -> MainScreen()
             is Auth.Unsupported -> Splash("Unsupported step: ${a.name}", spin = false)
@@ -209,74 +210,58 @@ fun AuthScreen(a: Auth) {
 }
 
 @Composable
-private fun ApiKeysSection(
-    needKeys: Boolean, show: Boolean, onToggle: () -> Unit,
-    id: String, onId: (String) -> Unit, hash: String, onHash: (String) -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onToggle() }.padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (needKeys) "API keys (required for this build)" else "Custom API keys (optional)",
-            color = Green, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f),
-        )
-        Icon(if (show) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Green)
-    }
-    if (show) {
-        Spacer(Modifier.height(4.dp))
-        Text(
-            if (needKeys) "This build has no built-in keys. Create yours at my.telegram.org → API development tools, or add TG_API_ID and TG_API_HASH as repo secrets and rebuild. Stored only on this device."
-            else "Leave empty to use the built-in keys. Create your own at my.telegram.org → API development tools.",
-            fontSize = 13.sp, color = Muted,
-        )
-        Spacer(Modifier.height(10.dp))
+fun KeysSetupScreen() {
+    var id by remember { mutableStateOf("") }
+    var hash by remember { mutableStateOf("") }
+    val ok = (id.toIntOrNull() ?: 0) != 0 && hash.trim().length >= 16
+    AuthColumn {
+        Text("One-time setup", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+        Spacer(Modifier.height(14.dp))
+        InfoBanner("Telegram needs an api_id and api_hash for this app. Create them at my.telegram.org → API development tools. Stored only on this device.")
+        Spacer(Modifier.height(18.dp))
         OutlinedTextField(
-            value = id, onValueChange = { onId(it.filter(Char::isDigit)) }, label = { Text("api_id") }, singleLine = true,
+            value = id, onValueChange = { id = it.filter(Char::isDigit) }, label = { Text("api_id") }, singleLine = true,
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
-            value = hash, onValueChange = { onHash(it.trim()) }, label = { Text("api_hash") }, singleLine = true,
+            value = hash, onValueChange = { hash = it.trim() }, label = { Text("api_hash") }, singleLine = true,
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+        )
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = { Tg.saveKeys(id.toInt(), hash.trim()) }, enabled = ok,
+            modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(containerColor = Green),
+        ) { Text("Save and continue", fontWeight = FontWeight.SemiBold) }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Add TG_API_ID and TG_API_HASH as repo secrets to skip this step in future builds.",
+            fontSize = 13.sp, color = Muted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
     }
 }
 
 @Composable
-fun PhoneScreen(a: Auth) {
+fun PhoneScreen() {
     val ctx = LocalContext.current
-    val needKeys = a == Auth.NeedCredentials
     var country by remember { mutableStateOf(Countries.byIso(Tg.lastIso) ?: Countries.detect(ctx)) }
     var number by remember { mutableStateOf(Tg.lastNumber) }
     var pick by remember { mutableStateOf(false) }
-    var id by remember { mutableStateOf(if (Prefs.apiId != 0) Prefs.apiId.toString() else "") }
-    var hash by remember { mutableStateOf(Prefs.apiHash) }
-    var showKeys by remember { mutableStateOf(false) }
-    var keysErr by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val err by Tg.loginError.collectAsState()
     val errSeq by Tg.loginErrorSeq.collectAsState()
     LaunchedEffect(errSeq) { busy = false }
 
-    val keysOk = (id.toIntOrNull() ?: 0) != 0 && hash.length >= 16
-    val keysEmpty = id.isBlank() && hash.isBlank()
-    val keysFine = if (needKeys) keysOk else (keysEmpty || keysOk)
     val canGo = !busy && number.length >= 4
 
     fun go() {
         if (!canGo) return
-        if (!keysFine) {
-            showKeys = true
-            keysErr = true
-            return
-        }
-        keysErr = false
         busy = true
         Tg.lastIso = country.iso
         Tg.lastNumber = number
-        Tg.beginLogin("+" + country.dial + number, id.toIntOrNull() ?: 0, hash)
+        Tg.beginLogin("+" + country.dial + number)
     }
 
     AuthColumn {
@@ -321,23 +306,10 @@ fun PhoneScreen(a: Auth) {
             modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = Green),
         ) { Text(if (busy) "Please wait…" else "Continue", fontWeight = FontWeight.SemiBold) }
-        if (keysErr && !keysFine) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                if (needKeys) "This build has no built-in keys. Add your api_id and api_hash below to log in."
-                else "Fill both api_id and api_hash, or clear both to use the built-in keys.",
-                color = Danger, fontSize = 13.sp,
-            )
-        }
         Spacer(Modifier.height(10.dp))
         Text(
             "Keep Telegram open to receive the code.", fontSize = 13.sp, color = Muted,
             modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(12.dp))
-        ApiKeysSection(
-            needKeys, showKeys, { showKeys = !showKeys },
-            id, { id = it; keysErr = false }, hash, { hash = it; keysErr = false },
         )
     }
 
