@@ -74,7 +74,22 @@ object Tg {
     var lastPhone = ""
         private set
 
+    @Volatile
+    var lastIso = ""
+
+    @Volatile
+    var lastNumber = ""
+
     val loginError = MutableStateFlow<String?>(null)
+
+    /** "Wrong number?": drop the pending login and start over from the phone screen. */
+    fun changeNumber() {
+        pendingPhone = null
+        loginError.value = null
+        restarting = true
+        auth.value = Auth.Starting
+        fire(TdApi.Destroy())
+    }
 
     fun setCustomKeys(id: Int, hash: String) {
         Prefs.apiId = id

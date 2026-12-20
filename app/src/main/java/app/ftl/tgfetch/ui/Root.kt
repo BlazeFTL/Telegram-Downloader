@@ -1,5 +1,15 @@
 package app.ftl.tgfetch.ui
 
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -109,20 +119,38 @@ fun Logo() {
 }
 
 @Composable
+private fun AuthColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Logo()
+        Spacer(Modifier.height(24.dp))
+        Panel(Modifier.fillMaxWidth(), pad = 22.dp, content = content)
+    }
+}
+
+@Composable
+private fun InfoBanner(text: String) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LimeSoft).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.ChatBubbleOutline, null, tint = Green)
+        Spacer(Modifier.width(12.dp))
+        Text(text, color = Green, fontSize = 14.sp)
+    }
+}
+
+@Composable
 fun AuthScreen(a: Auth) {
     val scope = rememberCoroutineScope()
     var text by remember(a) { mutableStateOf("") }
     var busy by remember(a) { mutableStateOf(false) }
     var err by remember(a) { mutableStateOf<String?>(null) }
-
-    val title: String
-    val sub: String
-    val label: String
-    when (a) {
-        is Auth.Password -> { title = "Two-step password"; sub = if (a.hint.isBlank()) "Your account has a cloud password." else "Hint: ${a.hint}"; label = "Password" }
-        is Auth.Code -> { title = "Enter the code"; sub = "Telegram sent a login code to ${a.phone} (check your Telegram app)."; label = "Login code" }
-        else -> { title = ""; sub = ""; label = "" }
-    }
+    var show by remember(a) { mutableStateOf(false) }
+    val isPw = a is Auth.Password
 
     fun go() {
         if (busy || text.isBlank()) return
@@ -142,39 +170,85 @@ fun AuthScreen(a: Auth) {
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Logo()
-        Spacer(Modifier.height(24.dp))
-        Panel(Modifier.fillMaxWidth(), pad = 22.dp) {
-            Text(title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+    AuthColumn {
+        if (a is Auth.Code) {
+            Text("Enter the code", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Spacer(Modifier.height(10.dp))
+            InfoBanner("We sent a code to ${a.phone}. Open Telegram on your other device to see it.")
+        } else if (a is Auth.Password) {
+            Text("Two-step verification", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Spacer(Modifier.height(10.dp))
+            InfoBanner(if (a.hint.isBlank()) "Your account has an extra password. Enter it to finish signing in." else "Password hint: ${a.hint}")
+        }
+        Spacer(Modifier.height(18.dp))
+        OutlinedTextField(
+            value = text, onValueChange = { text = it }, label = { Text(if (isPw) "Password" else "Verification code") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+            keyboardOptions = KeyboardOptions(keyboardType = if (isPw) KeyboardType.Password else KeyboardType.Number),
+            visualTransformation = if (isPw && !show) PasswordVisualTransformation() else VisualTransformation.None,
+            trailingIcon = if (isPw) {
+                { IconButton(onClick = { show = !show }) { Icon(if (show) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, null, tint = Muted) } }
+            } else null,
+        )
+        err?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Danger, fontSize = 13.sp) }
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = { go() }, enabled = !busy && text.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(containerColor = Green),
+        ) { Text(if (busy) "Please wait…" else "Continue", fontWeight = FontWeight.SemiBold) }
+        if (a is Auth.Code) {
             Spacer(Modifier.height(6.dp))
-            Text(sub, fontSize = 14.sp, color = Muted)
-            Spacer(Modifier.height(18.dp))
-            OutlinedTextField(
-                value = text, onValueChange = { text = it }, label = { Text(label) }, singleLine = true,
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
-                keyboardOptions = KeyboardOptions(keyboardType = if (a is Auth.Password) KeyboardType.Password else KeyboardType.Number),
-                visualTransformation = if (a is Auth.Password) PasswordVisualTransformation() else VisualTransformation.None,
-            )
-            err?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Danger, fontSize = 13.sp) }
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = { go() }, enabled = !busy && text.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = Green),
-            ) { Text(if (busy) "Please wait…" else "Continue", fontWeight = FontWeight.SemiBold) }
+            TextButton(onClick = { Tg.changeNumber() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Wrong number?", color = Green)
+            }
         }
     }
 }
 
 @Composable
+private fun ApiKeysSection(
+    needKeys: Boolean, show: Boolean, onToggle: () -> Unit,
+    id: String, onId: (String) -> Unit, hash: String, onHash: (String) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onToggle() }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (needKeys) "API keys (required for this build)" else "Custom API keys (optional)",
+            color = Green, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f),
+        )
+        Icon(if (show) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Green)
+    }
+    if (show) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (needKeys) "This build has no built-in keys. Create yours at my.telegram.org → API development tools, or add TG_API_ID and TG_API_HASH as repo secrets and rebuild. Stored only on this device."
+            else "Leave empty to use the built-in keys. Create your own at my.telegram.org → API development tools.",
+            fontSize = 13.sp, color = Muted,
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = id, onValueChange = { onId(it.filter(Char::isDigit)) }, label = { Text("api_id") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(
+            value = hash, onValueChange = { onHash(it.trim()) }, label = { Text("api_hash") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+        )
+    }
+}
+
+@Composable
 fun PhoneScreen(a: Auth) {
+    val ctx = LocalContext.current
     val needKeys = a == Auth.NeedCredentials
-    var phone by remember { mutableStateOf(Tg.lastPhone) }
+    var country by remember { mutableStateOf(Countries.byIso(Tg.lastIso) ?: Countries.detect(ctx)) }
+    var number by remember { mutableStateOf(Tg.lastNumber) }
+    var pick by remember { mutableStateOf(false) }
     var id by remember { mutableStateOf(if (Prefs.apiId != 0) Prefs.apiId.toString() else "") }
     var hash by remember { mutableStateOf(Prefs.apiHash) }
     var showKeys by remember(needKeys) { mutableStateOf(needKeys || Tg.usingCustomKeys) }
@@ -184,70 +258,78 @@ fun PhoneScreen(a: Auth) {
 
     val keysOk = (id.toIntOrNull() ?: 0) != 0 && hash.length >= 16
     val keysEmpty = id.isBlank() && hash.isBlank()
-    val canGo = !busy && phone.isNotBlank() && (if (needKeys) keysOk else (keysEmpty || keysOk))
+    val keysFine = if (needKeys) keysOk else (keysEmpty || keysOk)
+    val canGo = !busy && number.length >= 4 && keysFine
 
     fun go() {
         if (!canGo) return
         busy = true
-        Tg.beginLogin(phone.trim(), id.toIntOrNull() ?: 0, hash)
+        Tg.lastIso = country.iso
+        Tg.lastNumber = number
+        Tg.beginLogin("+" + country.dial + number, id.toIntOrNull() ?: 0, hash)
     }
 
-    Column(
-        Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Logo()
-        Spacer(Modifier.height(24.dp))
-        Panel(Modifier.fillMaxWidth(), pad = 22.dp) {
-            Text("Sign in to Telegram", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-            Spacer(Modifier.height(6.dp))
-            Text("Use your phone number with country code. Your session stays on this device only.", fontSize = 14.sp, color = Muted)
-            Spacer(Modifier.height(18.dp))
-            OutlinedTextField(
-                value = phone, onValueChange = { phone = it }, label = { Text("Phone number (+8801…)") }, singleLine = true,
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            )
-            Spacer(Modifier.height(10.dp))
+    AuthColumn {
+        Text("Log in with Telegram", fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+        Spacer(Modifier.height(14.dp))
+        InfoBanner("You will get a verification code in Telegram.")
+        Spacer(Modifier.height(18.dp))
+        Text("Telegram phone number", fontSize = 13.sp, color = Muted, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { showKeys = !showKeys }.padding(vertical = 6.dp),
+                Modifier.height(56.dp).clip(RoundedCornerShape(18.dp)).border(1.dp, Line, RoundedCornerShape(18.dp))
+                    .clickable { pick = true }.padding(start = 12.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    if (needKeys) "API keys (required for this build)" else "Custom API keys (optional)",
-                    color = Green, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f),
-                )
-                Icon(if (showKeys) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = Green)
+                Text(country.flag, fontSize = 20.sp)
+                Spacer(Modifier.width(6.dp))
+                Text("+${country.dial}", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Icon(Icons.Rounded.ArrowDropDown, null, tint = Muted)
             }
-            if (showKeys) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (needKeys) "This build has no built-in keys. Create yours at my.telegram.org → API development tools. Stored only on this device."
-                    else "Leave empty to use the built-in keys. Create your own at my.telegram.org → API development tools.",
-                    fontSize = 13.sp, color = Muted,
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = id, onValueChange = { id = it.filter(Char::isDigit) }, label = { Text("api_id") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = hash, onValueChange = { hash = it.trim() }, label = { Text("api_hash") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
-                )
-            }
-            err?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Danger, fontSize = 13.sp) }
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = { go() }, enabled = canGo,
-                modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = Green),
-            ) { Text(if (busy) "Please wait…" else "Continue", fontWeight = FontWeight.SemiBold) }
+            Spacer(Modifier.width(10.dp))
+            OutlinedTextField(
+                value = number,
+                onValueChange = { v ->
+                    val raw = v.trim()
+                    val d = raw.filter(Char::isDigit)
+                    if (raw.startsWith("+")) {
+                        val m = Countries.matchDial(d)
+                        if (m != null) { country = m; number = d.substring(m.dial.length) } else number = d
+                    } else number = d
+                },
+                placeholder = { Text("Phone number") }, singleLine = true,
+                modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            )
+        }
+        if (needKeys) {
+            Spacer(Modifier.height(14.dp))
+            ApiKeysSection(true, showKeys, { showKeys = !showKeys }, id, { id = it }, hash, { hash = it })
+        }
+        err?.let { Spacer(Modifier.height(8.dp)); Text(it, color = Danger, fontSize = 13.sp) }
+        if (needKeys && !keysOk) {
+            Spacer(Modifier.height(8.dp))
+            Text("Enter api_id and api_hash to enable Continue.", color = Danger, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(18.dp))
+        Button(
+            onClick = { go() }, enabled = canGo,
+            modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(containerColor = Green),
+        ) { Text(if (busy) "Please wait…" else "Continue", fontWeight = FontWeight.SemiBold) }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Keep Telegram open to receive the code.", fontSize = 13.sp, color = Muted,
+            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+        )
+        if (!needKeys) {
+            Spacer(Modifier.height(12.dp))
+            ApiKeysSection(false, showKeys, { showKeys = !showKeys }, id, { id = it }, hash, { hash = it })
         }
     }
+
+    if (pick) CountryPickerDialog(country, { country = it; pick = false }, { pick = false })
 }
 
 @Composable
