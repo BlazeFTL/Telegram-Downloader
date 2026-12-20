@@ -26,12 +26,15 @@ android {
         buildConfigField("String", "TG_API_HASH", "\"$apiHash\"")
     }
 
+    val abiList = cfg("ABIS").split(" ").filter { it.isNotBlank() }
+        .ifEmpty { listOf("arm64-v8a", "armeabi-v7a") }
+
     splits {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = true
+            include(*abiList.toTypedArray())
+            isUniversalApk = abiList.size > 1
         }
     }
 
