@@ -1,0 +1,10 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+tdlib-out/
+td/
+app/src/main/jniLibs/
+app/src/main/java/org/drinkless/
+*.jks
