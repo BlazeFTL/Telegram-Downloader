@@ -7,7 +7,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
 
-/** Moves a finished TDLib file into public Downloads/TG Fetch. */
+/** Moves a finished TDLib file into public Downloads/Telegram Downloader. */
 object Saver {
     class Result(val uri: String, val moved: Boolean)
 
@@ -34,7 +34,7 @@ object Saver {
         require(src.exists()) { "Downloaded file is missing" }
         val safe = sanitize(name)
         if (hasAllFilesAccess()) {
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TG Fetch")
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Telegram Downloader")
             dir.mkdirs()
             val dst = unique(dir, safe)
             val moved = src.renameTo(dst)
@@ -49,7 +49,7 @@ object Saver {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, safe)
             put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/TG Fetch")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Telegram Downloader")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

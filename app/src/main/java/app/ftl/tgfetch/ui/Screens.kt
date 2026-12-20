@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -487,6 +489,9 @@ fun SettingsScreen() {
     var allFiles by remember { mutableStateOf(Saver.hasAllFilesAccess()) }
     var parallel by remember { mutableIntStateOf(Prefs.maxParallel) }
     var confirm by remember { mutableStateOf(false) }
+    var keysDialog by remember { mutableStateOf(false) }
+    var keysSaved by remember { mutableStateOf(false) }
+    var customOn by remember { mutableStateOf(Tg.usingCustomKeys) }
 
     DisposableEffect(activity) {
         val obs = LifecycleEventObserver { _, e ->
@@ -525,6 +530,28 @@ fun SettingsScreen() {
         }
         item {
             Panel(Modifier.fillMaxWidth()) {
+                Text("API keys (optional)", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
+                Text(
+                    when {
+                        customOn -> "Using your custom keys."
+                        Tg.hasBuiltInKeys -> "Using the keys built into this app."
+                        else -> "No keys set."
+                    },
+                    fontSize = 13.sp, color = Muted,
+                )
+                if (keysSaved) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Saved. Log out and sign in again to apply.", fontSize = 13.sp, color = Green, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { keysDialog = true }, shape = CircleShape,
+                    border = BorderStroke(1.dp, Green),
+                ) { Text(if (customOn) "Edit custom keys" else "Use custom keys", color = Green) }
+            }
+        }
+        item {
+            Panel(Modifier.fillMaxWidth()) {
                 Text("Parallel downloads", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
                 Text("How many files download at once. Each file already uses several connections inside TDLib.", fontSize = 13.sp, color = Muted)
                 Spacer(Modifier.height(12.dp))
@@ -546,7 +573,7 @@ fun SettingsScreen() {
         item {
             Panel(Modifier.fillMaxWidth()) {
                 Text("Save location", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Text("Downloads/TG Fetch", color = Green, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                Text("Downloads/Telegram Downloader", color = Green, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (allFiles) "All-files access is on: finished files are moved instantly, no copy."
@@ -582,8 +609,50 @@ fun SettingsScreen() {
             }
         }
         item {
-            Text("TG Fetch ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+            Text("Telegram Downloader ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
         }
+    }
+
+    if (keysDialog) {
+        var kid by remember { mutableStateOf(if (Prefs.apiId != 0) Prefs.apiId.toString() else "") }
+        var khash by remember { mutableStateOf(Prefs.apiHash) }
+        val ok = (kid.toIntOrNull() ?: 0) != 0 && khash.length >= 16
+        AlertDialog(
+            onDismissRequest = { keysDialog = false },
+            containerColor = Color.White,
+            title = { Text("Custom API keys") },
+            text = {
+                Column {
+                    Text("From my.telegram.org → API development tools. Applied on next sign-in.", fontSize = 13.sp, color = Muted)
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = kid, onValueChange = { kid = it.filter(Char::isDigit) }, label = { Text("api_id") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = khash, onValueChange = { khash = it.trim() }, label = { Text("api_hash") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = ok, onClick = {
+                    Tg.setCustomKeys(kid.toIntOrNull() ?: 0, khash)
+                    customOn = true; keysSaved = true; keysDialog = false
+                }) { Text("Save", color = if (ok) Green else Muted) }
+            },
+            dismissButton = {
+                Row {
+                    if (customOn) TextButton(onClick = {
+                        Tg.clearCustomKeys()
+                        customOn = false; keysSaved = true; keysDialog = false
+                    }) { Text("Remove", color = Danger) }
+                    TextButton(onClick = { keysDialog = false }) { Text("Cancel", color = Green) }
+                }
+            },
+        )
     }
 
     if (confirm) {

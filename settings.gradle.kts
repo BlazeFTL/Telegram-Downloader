@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "TgFetch"
+rootProject.name = "TelegramDownloader"
 include(":app")

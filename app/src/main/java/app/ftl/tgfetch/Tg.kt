@@ -58,15 +58,77 @@ object Tg {
         start()
     }
 
-    private fun resolvedApiId(): Int = if (BuildConfig.TG_API_ID != 0) BuildConfig.TG_API_ID else Prefs.apiId
-    private fun resolvedApiHash(): String = BuildConfig.TG_API_HASH.ifBlank { Prefs.apiHash }
-    val usesBuiltInCredentials: Boolean get() = BuildConfig.TG_API_ID != 0
+    // Custom keys (optional, set in app) override the keys built in at compile time.
+    private fun resolvedApiId(): Int = if (usingCustomKeys) Prefs.apiId else BuildConfig.TG_API_ID
+    private fun resolvedApiHash(): String = if (usingCustomKeys) Prefs.apiHash else BuildConfig.TG_API_HASH
+    val usingCustomKeys: Boolean get() = Prefs.apiId != 0 && Prefs.apiHash.isNotBlank()
+    val hasBuiltInKeys: Boolean get() = BuildConfig.TG_API_ID != 0 && BuildConfig.TG_API_HASH.isNotBlank()
 
-    fun saveCredentials(id: Int, hash: String) {
+    @Volatile
+    private var pendingPhone: String? = null
+
+    @Volatile
+    private var restarting = false
+
+    @Volatile
+    var lastPhone = ""
+        private set
+
+    val loginError = MutableStateFlow<String?>(null)
+
+    fun setCustomKeys(id: Int, hash: String) {
         Prefs.apiId = id
         Prefs.apiHash = hash.trim()
-        auth.value = Auth.Starting
-        start()
+    }
+
+    fun clearCustomKeys() {
+        Prefs.apiId = 0
+        Prefs.apiHash = ""
+    }
+
+    /**
+     * Single entry point for phone sign-in. Blank/zero keys = use built-in (or already saved) keys.
+     * Restarts TDLib first when the keys changed, then sends the phone automatically.
+     */
+    fun beginLogin(phone: String, keyId: Int, keyHash: String) {
+        loginError.value = null
+        lastPhone = phone
+        val h = keyHash.trim()
+        var changed = false
+        if (keyId != 0 && h.length >= 16) {
+            if (keyId != Prefs.apiId || h != Prefs.apiHash) {
+                setCustomKeys(keyId, h)
+                changed = true
+            }
+        } else if (keyId == 0 && h.isEmpty() && usingCustomKeys && hasBuiltInKeys) {
+            clearCustomKeys()
+            changed = true
+        }
+        pendingPhone = phone
+        when {
+            client == null -> {
+                auth.value = Auth.Starting
+                start()
+            }
+            changed -> {
+                restarting = true
+                auth.value = Auth.Starting
+                fire(TdApi.Close())
+            }
+            auth.value == Auth.Phone -> sendPendingPhone()
+        }
+    }
+
+    private fun sendPendingPhone() {
+        val p = pendingPhone ?: return
+        pendingPhone = null
+        scope.launch {
+            try {
+                submitPhone(p)
+            } catch (e: Exception) {
+                loginError.value = e.message ?: "Could not send the phone number"
+            }
+        }
     }
 
     fun start() {
@@ -127,7 +189,10 @@ object Tg {
     private fun onAuth(s: TdApi.AuthorizationState) {
         when (s) {
             is TdApi.AuthorizationStateWaitTdlibParameters -> sendParams()
-            is TdApi.AuthorizationStateWaitPhoneNumber -> auth.value = Auth.Phone
+            is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                auth.value = Auth.Phone
+                sendPendingPhone()
+            }
             is TdApi.AuthorizationStateWaitCode -> auth.value = Auth.Code(s.codeInfo.phoneNumber)
             is TdApi.AuthorizationStateWaitPassword -> auth.value = Auth.Password(s.passwordHint)
             is TdApi.AuthorizationStateReady -> {
@@ -140,7 +205,11 @@ object Tg {
                 me.value = null
                 chats.value = emptyList()
                 chatCache.clear()
-                Downloads.onLoggedOut()
+                if (restarting) restarting = false else {
+                    pendingPhone = null
+                    loginError.value = null
+                    Downloads.onLoggedOut()
+                }
                 auth.value = Auth.Starting
                 start()
             }
