@@ -58,7 +58,7 @@ jobs:
 
       - name: Restore TDLib build cache
         id: tdcache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: tdlib-out
           key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-${{ env.ABI_KEY }}
@@ -87,6 +87,13 @@ jobs:
           cp -r tdlib/libs "$GITHUB_WORKSPACE/tdlib-out/libs"
           cp -r tdlib/java "$GITHUB_WORKSPACE/tdlib-out/java"
 
+      - name: Save TDLib build cache
+        if: steps.tdcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: tdlib-out
+          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-${{ env.ABI_KEY }}
+
       - name: Install TDLib into app
         run: |
           set -eo pipefail
@@ -114,7 +121,13 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Build release APKs
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          for i in 1 2 3 4; do
+            gradle :app:assembleRelease --no-daemon --stacktrace && exit 0
+            echo "Gradle attempt $i failed, retrying"
+            sleep $((i * 45))
+          done
+          exit 1
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
