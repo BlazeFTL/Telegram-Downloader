@@ -2,6 +2,8 @@
 
 package com.blazeftl.tgdownloader.ui
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.Color
 import android.content.Intent
 import android.net.Uri
@@ -337,40 +339,65 @@ fun MainScreen() {
 @Composable
 private fun NavDock(tabs: List<Pair<String, ImageVector>>, sel: Int, badge: Int, pick: (Int) -> Unit) {
     val float = navStyle.v != 0
-    val pill = navStyle.v == 2
-    val row = pill && navLabels.v == 1
+    val labels = navLabels.v // 0 all, 1 active, 2 none
+    val row = navStyle.v == 2 && labels == 1
+    val block = navStyle.v == 2 && labels == 0
+    val tall = navSize.v == 0
     val cs = MaterialTheme.colorScheme
     val color = if (navColor.v == 0) CardBg else cs.primaryContainer
     val outer = if (float) Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
     else Modifier.background(color).navigationBarsPadding()
-    Box(Modifier.fillMaxWidth().then(outer), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth().then(outer), contentAlignment = Alignment.Center) {
+        // Never narrower than the widest layout needs.
+        val width = maxOf(maxWidth * (1f - navWidth.v * 0.07f), minOf(maxWidth, 240.dp))
         Surface(
-            Modifier.fillMaxWidth(1f - navWidth.v * 0.07f),
+            Modifier.width(width),
             shape = RoundedCornerShape(if (float) 40.dp else 0.dp),
             color = if (float) color else Color.Transparent,
             contentColor = Ink,
             shadowElevation = if (float) 6.dp else 0.dp,
         ) {
-            Row(Modifier.height(if (navSize.v == 0) 72.dp else 58.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(if (tall) 72.dp else 60.dp).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { i, (label, icon) ->
                     val on = i == sel
-                    val show = navLabels.v == 0 || (navLabels.v == 1 && on)
-                    val chip = Modifier.clip(RoundedCornerShape(50)).background(if (on) cs.primary else Color.Transparent)
+                    val fill = if (on) cs.primary else Color.Transparent
                     val fg = if (on) cs.onPrimary else Muted
+                    // background(shape) without clip, so the badge is never cut.
                     val image: @Composable () -> Unit = {
                         BadgedBox(badge = { if (i == 2 && badge > 0) Badge { Text("$badge") } }) { Icon(icon, label, tint = fg) }
                     }
-                    // The active row pill takes its own width; the rest share what is left, so it never clips.
-                    Box((if (row && on) Modifier else Modifier.weight(1f)).clickable { pick(i) }, contentAlignment = Alignment.Center) {
-                        if (row) Row(chip.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            image()
-                            if (show) Text(label, Modifier.padding(start = 6.dp), color = fg, maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                        } else Column(
-                            if (pill) chip.padding(horizontal = 6.dp, vertical = 4.dp) else Modifier,
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Box(if (pill) Modifier else chip.padding(horizontal = 14.dp, vertical = 2.dp)) { image() }
-                            if (show) Text(label, color = if (pill) fg else Ink, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+                    val text: @Composable (Modifier, androidx.compose.ui.graphics.Color) -> Unit = { m, c ->
+                        Text(label, m, color = c, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+                    }
+                    Box(
+                        (if (row && on) Modifier else Modifier.weight(1f)).fillMaxHeight()
+                            .clickable(remember { MutableInteractionSource() }, indication = null) { pick(i) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when {
+                            row -> Row(
+                                Modifier.height(46.dp).background(fill, RoundedCornerShape(50)).padding(horizontal = if (on) 16.dp else 0.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                image()
+                                if (on) Text(label, Modifier.padding(start = 6.dp), color = fg, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge)
+                            }
+                            block -> Column(
+                                Modifier.fillMaxWidth().height(if (tall) 58.dp else 48.dp).background(fill, RoundedCornerShape(18.dp)),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                image()
+                                text(Modifier, fg)
+                            }
+                            else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Box(
+                                    Modifier.size(56.dp, if (labels == 2) 40.dp else 30.dp).background(fill, RoundedCornerShape(50)),
+                                    contentAlignment = Alignment.Center,
+                                ) { image() }
+                                // Hidden labels keep their space, so all icons stay level.
+                                if (labels != 2) text(Modifier.alpha(if (labels == 0 || on) 1f else 0f), if (on) Ink else Muted)
+                            }
                         }
                     }
                 }
