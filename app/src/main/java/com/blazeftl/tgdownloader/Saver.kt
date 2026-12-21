@@ -2,6 +2,7 @@ package com.blazeftl.tgdownloader
 
 import android.content.ContentValues
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -80,6 +81,13 @@ object Saver {
             if (rel == "Download" || rel.startsWith("Download/")) return rel
         }
         return "Download/TG Downloader"
+    }
+
+    fun delete(saved: String) {
+        runCatching {
+            if (saved.startsWith("content://")) Tg.app.contentResolver.delete(Uri.parse(saved), null, null)
+            else if (File(saved).delete()) MediaScannerConnection.scanFile(Tg.app, arrayOf(saved), null, null)
+        }
     }
 
     fun save(src: File, name: String, mime: String): Result {

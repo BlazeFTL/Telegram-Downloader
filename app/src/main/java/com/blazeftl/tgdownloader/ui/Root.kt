@@ -294,7 +294,7 @@ fun MainScreen() {
     ) { pad ->
         val float = navStyle.v != 0
         CompositionLocalProvider(LocalBarPad provides if (float) pad.calculateBottomPadding() else 0.dp) {
-        Box(Modifier.padding(top = pad.calculateTopPadding(), bottom = if (float) 0.dp else pad.calculateBottomPadding()).fillMaxSize()) {
+        Box(Modifier.padding(top = if (tab == 3) 0.dp else pad.calculateTopPadding(), bottom = if (float) 0.dp else pad.calculateBottomPadding()).fillMaxSize()) {
             when (tab) {
                 0 -> HomeScreen(
                     goBrowse = { mode -> browseMode = mode; openChat = null; tab = 1 },

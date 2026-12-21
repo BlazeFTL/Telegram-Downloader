@@ -25,6 +25,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
@@ -132,6 +135,36 @@ fun AppBar(
         windowInsets = WindowInsets(0, 0, 0, 0),
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg, scrolledContainerColor = Bg),
     )
+}
+
+/** Large scrolling page header. Bleeds to the screen edges and under the status bar. */
+@Composable
+fun PageHeader(icon: ImageVector, title: String, subtitle: String, onBack: (() -> Unit)? = null) {
+    val shape = MaterialShapes.Clover4Leaf.toShape()
+    Box(
+        Modifier
+            .layout { measurable, c ->
+                val side = 16.dp.roundToPx()
+                val w = c.maxWidth + side * 2
+                val p = measurable.measure(c.copy(minWidth = w, maxWidth = w))
+                layout(c.maxWidth, p.height) { p.place(-side, 0) }
+            }
+            .clipToBounds()
+            .background(Brush.verticalGradient(listOf(Lavender.copy(alpha = 0.6f), Bg))),
+    ) {
+        Box(Modifier.align(Alignment.TopEnd).offset(56.dp, (-36).dp).size(220.dp).clip(shape).background(Lavender.copy(alpha = 0.6f)))
+        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 20.dp)) {
+            Box(Modifier.offset(x = (-12).dp).size(48.dp)) {
+                if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+            }
+            Box(Modifier.size(68.dp).clip(shape).background(Lavender), contentAlignment = Alignment.Center) {
+                Icon(icon, null, Modifier.size(30.dp), tint = Primary)
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(title, style = MaterialTheme.typography.displaySmall, color = Ink)
+            Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = Muted)
+        }
+    }
 }
 
 @Composable
@@ -460,19 +493,39 @@ fun MediaRow(
 }
 
 @Composable
-fun JobRow(index: Int, count: Int, j: DlJob, modifier: Modifier = Modifier, onDetails: () -> Unit) {
+fun JobRow(
+    index: Int,
+    count: Int,
+    j: DlJob,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    selectMode: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onDetails: () -> Unit,
+) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val open: () -> Unit = { j.savedUri?.let { openSaved(ctx, it, j.mime) } }
     SegmentedListItem(
-        onClick = { if (j.status == Status.DONE) open() else onDetails() },
+        selected = selected,
+        onClick = {
+            when {
+                selectMode -> onToggleSelect?.invoke()
+                j.status == Status.DONE -> open()
+                else -> onDetails()
+            }
+        },
+        onLongClick = onToggleSelect,
         shapes = ListItemDefaults.segmentedShapes(index, count),
         modifier = modifier,
         colors = ListItemDefaults.segmentedColors(containerColor = CardBg),
         verticalAlignment = Alignment.CenterVertically,
         leadingContent = { Thumb(j.mini, j.thumbId, lookOf(j.kind, j.name), play = j.kind == Kind.VIDEO) },
         trailingContent = {
-            if (j.status == Status.DONE) Box {
+            if (selectMode) Icon(
+                if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
+                tint = if (selected) Primary else Muted,
+            ) else if (j.status == Status.DONE) Box {
                 IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(

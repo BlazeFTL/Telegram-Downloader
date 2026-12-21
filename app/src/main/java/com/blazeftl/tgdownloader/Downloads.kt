@@ -138,24 +138,52 @@ object Downloads {
         pump()
     }
 
-    fun cancel(key: String) = scope.launch {
-        val j = find(key) ?: return@launch
-        if (j.fileId != 0 && j.status != Status.DONE) {
-            runCatching { Tg.send(TdApi.CancelDownloadFile().apply { fileId = j.fileId; onlyIfPending = false }) }
-            runCatching { Tg.send(TdApi.DeleteFile().apply { fileId = j.fileId }) }
-            byFile.remove(j.fileId)
-        }
-        jobs.value = jobs.value.filter { it.key != key }
+    fun cancel(key: String) = removeMany(setOf(key), false)
+
+    fun pauseMany(keys: Set<String>) = scope.launch {
+        val hit = jobs.value.filter { it.key in keys && (it.status == Status.DOWNLOADING || it.status == Status.QUEUED) }
+        if (hit.isEmpty()) return@launch
+        val ids = hit.mapTo(HashSet()) { it.key }
+        jobs.value = jobs.value.map { if (it.key in ids) it.copy(status = Status.PAUSED, speed = 0) else it }
         save()
+        for (j in hit) if (j.fileId != 0) {
+            byFile.remove(j.fileId)
+            runCatching { Tg.send(TdApi.CancelDownloadFile().apply { fileId = j.fileId; onlyIfPending = false }) }
+        }
         pump()
     }
 
-    fun pauseAll() = jobs.value.filter { it.status == Status.DOWNLOADING || it.status == Status.QUEUED }.forEach { pause(it.key) }
-    fun resumeAll() = jobs.value.filter { it.status == Status.PAUSED || it.status == Status.FAILED }.forEach { resume(it.key) }
-
-    fun clearFinished() = scope.launch {
-        jobs.value = jobs.value.filter { it.status != Status.DONE }
+    fun resumeMany(keys: Set<String>) = scope.launch {
+        jobs.value = jobs.value.map {
+            if (it.key in keys && (it.status == Status.PAUSED || it.status == Status.FAILED))
+                it.copy(status = Status.QUEUED, error = null)
+            else it
+        }
         save()
+        if (jobs.value.any { it.status == Status.QUEUED }) ensureService()
+        pump()
+    }
+
+    fun removeMany(keys: Set<String>, deleteFiles: Boolean) = scope.launch {
+        val hit = jobs.value.filter { it.key in keys && it.status != Status.SAVING }
+        val ids = hit.mapTo(HashSet()) { it.key }
+        jobs.value = jobs.value.filter { it.key !in ids }
+        save()
+        for (j in hit) {
+            if (j.status == Status.DONE) {
+                if (deleteFiles) j.savedUri?.let { Saver.delete(it) }
+            } else {
+                // fileId is not persisted, so look it up again for jobs restored after a restart
+                val fid = if (j.fileId != 0) j.fileId
+                else runCatching { Tg.fetchMedia(j.chatId, j.messageId)?.fileId }.getOrNull() ?: 0
+                if (fid != 0) {
+                    byFile.remove(fid)
+                    runCatching { Tg.send(TdApi.CancelDownloadFile().apply { fileId = fid; onlyIfPending = false }) }
+                    runCatching { Tg.send(TdApi.DeleteFile().apply { fileId = fid }) }
+                }
+            }
+        }
+        pump()
     }
 
     fun setMaxParallel(n: Int) {

@@ -3,6 +3,9 @@
 package com.blazeftl.tgdownloader.ui
 
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import androidx.core.app.NotificationManagerCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.activity.ComponentActivity
@@ -147,6 +150,7 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
                     }
                 }
             }.awaitAll()
+            Downloads.enqueueAll(results.filterIsInstance<LinkRes.Ok>().map { it.m })
             busy = false
         }
     }
@@ -174,7 +178,7 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
             item {
                 OutlinedTextField(
                     value = input, onValueChange = { input = it },
-                    label = { Text("Paste a t.me link") },
+                    label = { Text("Paste a Telegram link") },
                     placeholder = { Text("https://t.me/channel/123") },
                     modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                     colors = fieldColors(), maxLines = 3,
@@ -187,17 +191,10 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
                 )
                 Spacer(Modifier.height(10.dp))
                 BigButton(
-                    if (busy) "Looking up…" else "Find file", Icons.Rounded.Search, { resolve() },
+                    if (busy) "Starting…" else "Download File", Icons.Rounded.Download, { resolve() },
                     enabled = input.isNotBlank(), busy = busy,
                 )
                 Spacer(Modifier.height(10.dp))
-            }
-            val oks = results.filterIsInstance<LinkRes.Ok>()
-            if (oks.size > 1) {
-                item {
-                    BigButton("Download all ${oks.size} files", Icons.Rounded.Download, { Downloads.enqueueAll(oks.map { it.m }) })
-                    Spacer(Modifier.height(10.dp))
-                }
             }
             itemsIndexed(results) { i, r ->
                 when (r) {
@@ -541,11 +538,21 @@ private fun ChatList(onOpen: (ChatItem) -> Unit, modifier: Modifier) {
 
 // ------------------------------------------------------------------ Downloads
 
-private fun LazyListScope.jobSection(title: String, list: List<DlJob>, onDetails: (String) -> Unit) {
+private fun LazyListScope.jobSection(
+    title: String,
+    list: List<DlJob>,
+    selected: Set<String>,
+    onToggle: (String) -> Unit,
+    onDetails: (String) -> Unit,
+) {
     if (list.isEmpty()) return
     item(key = title) { SectionHeader("$title (${list.size})") }
     itemsIndexed(list, key = { _, j -> j.key }) { i, j ->
-        JobRow(i, list.size, j, Modifier.padding(bottom = ListItemDefaults.SegmentedGap)) { onDetails(j.key) }
+        JobRow(
+            i, list.size, j, Modifier.padding(bottom = ListItemDefaults.SegmentedGap),
+            selected = j.key in selected, selectMode = selected.isNotEmpty(),
+            onToggleSelect = { onToggle(j.key) },
+        ) { onDetails(j.key) }
     }
 }
 
@@ -556,47 +563,107 @@ fun DownloadsScreen() {
     val conn by Tg.connection.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var details by remember { mutableStateOf<String?>(null) }
+    var selection by remember { mutableStateOf(setOf<String>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var deleteFiles by remember { mutableStateOf(false) }
     val active = remember(jobs) { jobs.filter { it.status != Status.DONE && it.status != Status.FAILED } }
     val done = remember(jobs) { jobs.filter { it.status == Status.DONE } }
     val failed = remember(jobs) { jobs.filter { it.status == Status.FAILED } }
+    val shown = when (tab) {
+        0 -> jobs
+        1 -> active
+        2 -> done
+        else -> failed
+    }
+    val picked = remember(shown, selection) { shown.filter { it.key in selection } }
+    val keys = picked.mapTo(HashSet()) { it.key }
+    val selectMode = keys.isNotEmpty()
+    val toggle: (String) -> Unit = { selection = if (it in selection) selection - it else selection + it }
     val tabs = listOf(
         "All" to Icons.AutoMirrored.Rounded.List,
         "Active" to Icons.Rounded.Downloading,
         "Finished" to Icons.Rounded.TaskAlt,
         "Errors" to Icons.Rounded.ErrorOutline,
     )
+    androidx.activity.compose.BackHandler(selectMode) { selection = emptySet() }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("Downloads") {
-            IconButton(onClick = { Downloads.pauseAll() }) { Icon(Icons.Rounded.PauseCircle, "Pause all") }
-            IconButton(onClick = { Downloads.resumeAll() }) { Icon(Icons.Rounded.PlayCircle, "Resume all") }
-            IconButton(onClick = { Downloads.clearFinished() }, enabled = done.isNotEmpty()) {
-                Icon(Icons.Rounded.DeleteSweep, "Clear finished")
-            }
-        }
+        AppBar("Downloads")
         PrimaryScrollableTabRow(selectedTabIndex = tab, containerColor = Bg, edgePadding = 4.dp) {
             tabs.forEachIndexed { i, (label, icon) ->
-                LeadingIconTab(selected = tab == i, onClick = { tab = i }, text = { Text(label) }, icon = { Icon(icon, null) })
+                LeadingIconTab(
+                    selected = tab == i, onClick = { tab = i; selection = emptySet() },
+                    text = { Text(label) }, icon = { Icon(icon, null) },
+                )
             }
         }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + LocalBarPad.current),
-        ) {
-            if (tab < 2) item(key = "hero") { Hero(stats, conn) }
-            if (tab == 0 || tab == 1) jobSection("In progress", active) { details = it }
-            if (tab == 0 || tab == 3) jobSection("Failed", failed) { details = it }
-            if (tab == 0 || tab == 2) jobSection("Finished", done) { details = it }
-            val shownCount = when (tab) {
-                0 -> jobs.size
-                1 -> active.size
-                2 -> done.size
-                else -> failed.size
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp, end = 16.dp, top = 12.dp,
+                    bottom = (if (selectMode) 96.dp else 24.dp) + LocalBarPad.current,
+                ),
+            ) {
+                if (tab < 2) item(key = "hero") { Hero(stats, conn) }
+                if (tab == 0 || tab == 1) jobSection("In progress", active, keys, toggle) { details = it }
+                if (tab == 0 || tab == 3) jobSection("Failed", failed, keys, toggle) { details = it }
+                if (tab == 0 || tab == 2) jobSection("Finished", done, keys, toggle) { details = it }
+                if (shown.isEmpty()) item(key = "empty") {
+                    EmptyState(if (tab == 3) Icons.Rounded.TaskAlt else Icons.Rounded.CloudDownload, if (tab == 3) "No errors" else "Nothing here yet")
+                }
             }
-            if (shownCount == 0) item(key = "empty") {
-                EmptyState(if (tab == 3) Icons.Rounded.TaskAlt else Icons.Rounded.CloudDownload, if (tab == 3) "No errors" else "Nothing here yet")
+            if (selectMode) {
+                Surface(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarPad.current).padding(12.dp).fillMaxWidth(),
+                    shape = RoundedCornerShape(36.dp), color = CardBg, shadowElevation = 8.dp,
+                ) {
+                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { selection = emptySet() }) { Icon(Icons.Rounded.Close, "Clear") }
+                        Text("${keys.size} selected", fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { selection = shown.map { it.key }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Select all") }
+                        IconButton(
+                            onClick = { Downloads.resumeMany(keys); selection = emptySet() },
+                            enabled = picked.any { it.status == Status.PAUSED || it.status == Status.FAILED },
+                        ) { Icon(Icons.Rounded.PlayArrow, "Resume") }
+                        IconButton(
+                            onClick = { Downloads.pauseMany(keys); selection = emptySet() },
+                            enabled = picked.any { it.status == Status.DOWNLOADING || it.status == Status.QUEUED },
+                        ) { Icon(Icons.Rounded.Pause, "Pause") }
+                        IconButton(onClick = { deleteFiles = false; confirmDelete = true }) {
+                            Icon(Icons.Rounded.Delete, "Delete", tint = Danger)
+                        }
+                    }
+                }
             }
         }
+    }
+    if (confirmDelete && selectMode) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            icon = { Icon(Icons.Rounded.Delete, null) },
+            title = { Text("Delete ${keys.size} selected?") },
+            text = {
+                Column {
+                    Text("They are removed from the list. Unfinished data is erased.")
+                    if (picked.any { it.status == Status.DONE }) Row(
+                        Modifier.fillMaxWidth().clickable { deleteFiles = !deleteFiles }.padding(top = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = deleteFiles, onCheckedChange = { deleteFiles = it })
+                        Text("Also delete saved files from this phone")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Downloads.removeMany(keys, deleteFiles)
+                    selection = emptySet()
+                    confirmDelete = false
+                }) { Text("Delete", color = Danger) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
     }
     details?.let { key -> JobSheet(key) { details = null } }
 }
@@ -626,6 +693,7 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     var allFiles by remember { mutableStateOf(Saver.hasAllFilesAccess()) }
     var batteryOk by remember { mutableStateOf(Storage.batteryExempt(ctx)) }
+    var notifOk by remember { mutableStateOf(NotificationManagerCompat.from(ctx).areNotificationsEnabled()) }
     var parallel by remember { mutableIntStateOf(Prefs.maxParallel) }
     var autoSync by remember { mutableStateOf(Prefs.autoSync) }
     var dlPath by remember { mutableStateOf(Saver.displayPath()) }
@@ -648,6 +716,7 @@ fun SettingsScreen() {
             if (e == Lifecycle.Event.ON_RESUME) {
                 allFiles = Saver.hasAllFilesAccess()
                 batteryOk = Storage.batteryExempt(ctx)
+                notifOk = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
             }
         }
         activity.lifecycle.addObserver(obs)
@@ -697,13 +766,24 @@ fun SettingsScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        AppBar(listOf("Settings", "Downloads", "Look & feel", "Storage", "About")[page], onBack = if (page == 0) null else ({ page = 0 }))
+    val listState = remember(page) { androidx.compose.foundation.lazy.LazyListState() }
+
+    Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
-            state = remember(page) { androidx.compose.foundation.lazy.LazyListState() },
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalBarPad.current),
+            state = listState,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + LocalBarPad.current),
         ) {
+            item {
+                val (title, sub, icon) = when (page) {
+                    1 -> Triple("Downloads", "Queue, folder and background", Icons.Rounded.Download)
+                    2 -> Triple("Look & feel", "Theme, scale and bottom bar", Icons.Rounded.Palette)
+                    3 -> Triple("Storage", "Space used and cleanup", Icons.Rounded.SdStorage)
+                    4 -> Triple("About", "Keys, privacy and version", Icons.Rounded.Info)
+                    else -> Triple("Settings", "Make TG Downloader yours", Icons.Rounded.Settings)
+                }
+                PageHeader(icon, title, sub, if (page == 0) null else ({ page = 0 }))
+            }
             if (page == 0) {
             item {
                 SummaryCard {
@@ -733,7 +813,7 @@ fun SettingsScreen() {
                 }
             }
             if (page == 1) {
-            item { SectionHeader("Downloads") }
+            item { SectionHeader("Queue and folder") }
             item {
                 Group {
                     val rows = 4 + if (dlIsDefault) 0 else 1
@@ -775,7 +855,20 @@ fun SettingsScreen() {
             item {
                 Group {
                     Entry(
-                        0, 2, "Battery optimization", icon = Icons.Rounded.BatteryChargingFull,
+                        0, 3, "Notifications", icon = Icons.Rounded.Notifications,
+                        supporting = if (notifOk) "On: download progress is shown" else "Off: tap to allow",
+                        onClick = {
+                            runCatching {
+                                ctx.startActivity(
+                                    Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                        .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, ctx.packageName),
+                                )
+                            }
+                        },
+                        trailing = { if (notifOk) Icon(Icons.Rounded.CheckCircle, "On", tint = Primary) else Chevron() },
+                    )
+                    Entry(
+                        1, 3, "Battery optimization", icon = Icons.Rounded.BatteryChargingFull,
                         supporting = if (batteryOk) "Off: downloads keep running" else "Tap to turn off so downloads are not stopped",
                         onClick = {
                             val i = if (batteryOk) Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -786,7 +879,7 @@ fun SettingsScreen() {
                         trailing = { if (batteryOk) Icon(Icons.Rounded.CheckCircle, "Off", tint = Primary) else Chevron() },
                     )
                     Entry(
-                        1, 2, "App settings", icon = Icons.Rounded.Tune, supporting = "Some phones also need autostart allowed",
+                        2, 3, "App settings", icon = Icons.Rounded.Tune, supporting = "Some phones also need autostart allowed",
                         onClick = {
                             runCatching {
                                 ctx.startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
@@ -798,7 +891,6 @@ fun SettingsScreen() {
             }
             }
             if (page == 3) {
-            item { SectionHeader("Storage") }
             item {
                 SummaryCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -867,7 +959,6 @@ fun SettingsScreen() {
             }
             }
             if (page == 4) {
-            item { SectionHeader("About") }
             item {
                 Group {
                     Entry(
@@ -895,6 +986,10 @@ fun SettingsScreen() {
             }
             }
         }
+        Box(
+            Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
+                .background(if (listState.canScrollBackward) Bg else Color.Transparent),
+        )
     }
 
     if (keysDialog) {
