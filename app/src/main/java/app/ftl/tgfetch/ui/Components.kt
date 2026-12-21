@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -49,6 +53,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +62,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -144,10 +150,12 @@ fun Pills(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifie
 }
 
 @Composable
-fun Thumb(mini: ByteArray?, icon: ImageVector, size: Dp = 52.dp, round: Boolean = false) {
+fun Thumb(mini: ByteArray?, icon: ImageVector, size: Dp = 52.dp, round: Boolean = false, fileId: Int = 0) {
     val bmp = remember(mini) {
         mini?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
     }
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val real by rememberRemoteImage(fileId, px)
     Box(
         Modifier
             .size(size)
@@ -155,8 +163,73 @@ fun Thumb(mini: ByteArray?, icon: ImageVector, size: Dp = 52.dp, round: Boolean 
             .background(Tint),
         contentAlignment = Alignment.Center,
     ) {
-        if (bmp != null) Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        val img = real ?: bmp
+        if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(icon, null, tint = Green)
+    }
+}
+
+/** Round profile picture with an initial as fallback. */
+@Composable
+fun Avatar(fileId: Int, name: String, size: Dp) {
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val real by rememberRemoteImage(fileId, px)
+    Box(
+        Modifier.size(size).clip(CircleShape).background(Green),
+        contentAlignment = Alignment.Center,
+    ) {
+        val img = real
+        if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Text(
+            name.trim().take(1).uppercase().ifBlank { "?" },
+            color = Lime, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.42f).sp,
+        )
+    }
+}
+
+class NavTab(val label: String, val icon: ImageVector, val badge: Int = 0)
+
+/** Floating pill bar: selected tab gets a tinted rounded highlight. */
+@Composable
+fun FloatingNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(34.dp), color = Color.White,
+            shadowElevation = 12.dp, border = BorderStroke(1.dp, Line),
+        ) {
+            Row(
+                Modifier.padding(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEachIndexed { i, t ->
+                    val on = i == selected
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(if (on) LimeSoft else Color.Transparent)
+                            .clickable { onSelect(i) }
+                            .padding(vertical = 9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        BadgedBox(badge = { if (t.badge > 0) Badge { Text("${t.badge}") } }) {
+                            Icon(t.icon, t.label, tint = if (on) Green else Muted, modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            t.label, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                            color = if (on) Green else Muted,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -237,7 +310,7 @@ fun MediaRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(m.mini, kindIcon(m.kind))
+            Thumb(m.mini, kindIcon(m.kind), fileId = m.thumbId)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(m.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Ink)
@@ -271,7 +344,7 @@ fun JobRow(
 ) {
     Panel(Modifier.fillMaxWidth(), pad = 14.dp) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Thumb(j.mini, kindIcon(j.kind), 48.dp)
+            Thumb(j.mini, kindIcon(j.kind), 48.dp, fileId = j.thumbId)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(j.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Ink)
@@ -363,7 +436,7 @@ fun ChatRow(c: ChatItem, onClick: () -> Unit) {
                 ChatKind.CHANNEL -> Icons.Rounded.Campaign
                 ChatKind.GROUP -> Icons.Rounded.Groups
                 ChatKind.USER -> Icons.Rounded.Person
-            }, 46.dp, round = true)
+            }, 46.dp, round = true, fileId = c.photoId)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(c.title.ifBlank { "Chat" }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink)

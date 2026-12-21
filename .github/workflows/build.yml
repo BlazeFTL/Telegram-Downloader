@@ -1,9 +1,7 @@
 name: Build APK
 
+# Manual only: Actions -> Build APK -> Run workflow. Never runs on push/commit.
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       abi:
@@ -17,22 +15,24 @@ on:
           - x86_64
           - x86
           - arm64-v8a armeabi-v7a x86_64 x86
+      td_ref:
+        description: 'TDLib version: 1.8.15 (same as Teletorrent), master (newest), or any tag/commit'
+        type: string
+        default: '1.8.15'
 
 permissions:
   contents: write
 
 env:
-  # TDLib is compiled from Telegram's official repo (github.com/tdlib/td).
-  # Set TD_REF to a commit SHA or tag to pin it. Changing TD_REF or TD_CACHE_VERSION rebuilds TDLib.
-  # Each ABI selection has its own cache entry.
-  TD_REF: master
-  TD_CACHE_VERSION: v2
+  # Changing TD_CACHE_VERSION rebuilds TDLib. Each TDLib ref + ABI selection has its own cache entry.
+  TD_CACHE_VERSION: v3
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     env:
+      TD_REF: ${{ inputs.td_ref || '1.8.15' }}
       TG_API_ID: ${{ secrets.TG_API_ID }}
       TG_API_HASH: ${{ secrets.TG_API_HASH }}
       KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -46,7 +46,7 @@ jobs:
         env:
           IN_ABI: ${{ inputs.abi }}
         run: |
-          ABIS="${IN_ABI:-arm64-v8a armeabi-v7a}"
+          ABIS="${IN_ABI:-arm64-v8a}"
           echo "Building ABIs: $ABIS"
           echo "ABIS=$ABIS" >> "$GITHUB_ENV"
           echo "ABI_KEY=${ABIS// /_}" >> "$GITHUB_ENV"
@@ -70,9 +70,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gperf php-cli perl cmake ninja-build zip unzip
           git clone https://github.com/tdlib/td.git
-          git -C td checkout "$TD_REF"
-          git -C td log -1 --format='TDLib commit: %H'
-          cd td/example/android
+          cd td
+          REF="$TD_REF"
+          if git rev-parse -q --verify "refs/tags/$REF^{commit}" >/dev/null; then
+            C=$(git rev-parse "refs/tags/$REF^{commit}")
+          elif git rev-parse -q --verify "refs/tags/v$REF^{commit}" >/dev/null; then
+            C=$(git rev-parse "refs/tags/v$REF^{commit}")
+          elif echo "$REF" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            # no tag for this version: use the last commit that still reports it
+            git log --format=%H -S"VERSION $REF" -- CMakeLists.txt > "$RUNNER_TEMP/ver.txt"
+            NEXT=$(sed -n 1p "$RUNNER_TEMP/ver.txt")
+            if [ -z "$NEXT" ]; then echo "TDLib version $REF not found"; exit 1; fi
+            git show "$NEXT:CMakeLists.txt" > "$RUNNER_TEMP/cm.txt"
+            if grep -q "VERSION $REF" "$RUNNER_TEMP/cm.txt"; then C="$NEXT"; else C=$(git rev-parse "$NEXT^"); fi
+          else
+            C=$(git rev-parse "$REF")
+          fi
+          git checkout -q "$C"
+          echo "TDLib ref '$REF' -> commit $C"
+          grep -m1 -E 'project\(TDLib' CMakeLists.txt
+          echo "---- download/upload session counts in this TDLib ----"
+          grep -n -E 'session_count|is_premium|SessionMultiProxy' td/telegram/net/NetQueryDispatcher.cpp || true
+          echo "------------------------------------------------------"
+          cd example/android
           # build only the selected ABIs
           export SEL_ABIS="$ABIS"
           sed -i -E 's/for ABI in [^;]*;/for ABI in ${SEL_ABIS} ;/' build-openssl.sh build-tdlib.sh
@@ -134,9 +154,3 @@ jobs:
         with:
           name: TelegramDownloader-apks
           path: app/build/outputs/apk/release/*.apk
-
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: app/build/outputs/apk/release/*.apk

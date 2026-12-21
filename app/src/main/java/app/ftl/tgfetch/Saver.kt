@@ -55,12 +55,40 @@ object Saver {
     fun hasAllFilesAccess(): Boolean =
         Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
 
+    fun defaultDir(): File =
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TG Downloader")
+
+    /** Folder chosen in Settings, or Download/TG Downloader. */
+    fun targetDir(): File = Prefs.downloadDir.takeIf { it.isNotBlank() }?.let { File(it) } ?: defaultDir()
+
+    fun isDefaultDir(): Boolean = Prefs.downloadDir.isBlank()
+
+    fun displayPath(): String {
+        val p = targetDir().absolutePath
+        val root = Environment.getExternalStorageDirectory().absolutePath
+        return if (p == root) "Internal storage"
+        else if (p.startsWith("$root/")) "Internal storage/" + p.removePrefix("$root/")
+        else p
+    }
+
+    /** Without all-files access MediaStore only accepts folders under Download/. */
+    private fun mediaStorePath(): String {
+        val root = Environment.getExternalStorageDirectory().absolutePath
+        val p = targetDir().absolutePath
+        if (p.startsWith("$root/")) {
+            val rel = p.removePrefix("$root/")
+            if (rel == "Download" || rel.startsWith("Download/")) return rel
+        }
+        return "Download/TG Downloader"
+    }
+
     fun save(src: File, name: String, mime: String): Result {
         require(src.exists()) { "Downloaded file is missing" }
         val safe = sanitize(name)
         if (hasAllFilesAccess()) {
-            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TG Downloader")
+            val dir = targetDir()
             dir.mkdirs()
+            if (!dir.isDirectory) error("Cannot create folder ${dir.absolutePath}")
             val dst = unique(dir, safe)
             val moved = src.renameTo(dst)
             if (!moved) {
@@ -74,7 +102,7 @@ object Saver {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, safe)
             put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/TG Downloader")
+            put(MediaStore.Downloads.RELATIVE_PATH, mediaStorePath())
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

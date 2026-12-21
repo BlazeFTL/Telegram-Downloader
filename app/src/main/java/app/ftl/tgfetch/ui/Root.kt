@@ -1,5 +1,11 @@
 package app.ftl.tgfetch.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings as AndroidSettings
+import androidx.compose.material3.AlertDialog
+import app.ftl.tgfetch.Saver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
@@ -322,29 +328,21 @@ fun MainScreen() {
     var browseMode by rememberSaveable { mutableIntStateOf(0) }
     var openChat by remember { mutableStateOf<ChatItem?>(null) }
     val stats by Downloads.stats.collectAsState()
+    val ctx = LocalContext.current
+    var askFiles by remember {
+        mutableStateOf(Build.VERSION.SDK_INT >= 30 && !Saver.hasAllFilesAccess() && !Prefs.askedAllFiles)
+    }
+
+    val tabs = listOf(
+        NavTab("Home", Icons.Rounded.Home),
+        NavTab("Browse", Icons.Rounded.FolderOpen),
+        NavTab("Downloads", Icons.Rounded.Download, stats.active + stats.queued),
+        NavTab("Settings", Icons.Rounded.Settings),
+    )
 
     Scaffold(
         containerColor = Color.Transparent,
-        bottomBar = {
-            NavigationBar(containerColor = Color.White.copy(alpha = .94f), tonalElevation = 0.dp) {
-                val colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = Green, selectedTextColor = Green,
-                    indicatorColor = Lime, unselectedIconColor = Muted, unselectedTextColor = Muted,
-                )
-                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Rounded.Home, null) }, label = { Text("Home") }, colors = colors)
-                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Rounded.FolderOpen, null) }, label = { Text("Browse") }, colors = colors)
-                NavigationBarItem(
-                    tab == 2, { tab = 2 },
-                    {
-                        BadgedBox(badge = { if (stats.active + stats.queued > 0) Badge { Text("${stats.active + stats.queued}") } }) {
-                            Icon(Icons.Rounded.Download, null)
-                        }
-                    },
-                    label = { Text("Downloads") }, colors = colors,
-                )
-                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Rounded.Settings, null) }, label = { Text("Settings") }, colors = colors)
-            }
-        },
+        bottomBar = { FloatingNavBar(tabs, tab) { tab = it } },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
@@ -357,5 +355,31 @@ fun MainScreen() {
                 else -> SettingsScreen()
             }
         }
+    }
+
+    if (askFiles) {
+        AlertDialog(
+            onDismissRequest = { Prefs.askedAllFiles = true; askFiles = false },
+            containerColor = Color.White,
+            title = { Text("Allow all-files access") },
+            text = {
+                Text(
+                    "Finished downloads are moved straight into your folder with no copy. " +
+                        "Without this, multi-GB files are copied again after downloading, and a custom save folder is not possible.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    Prefs.askedAllFiles = true
+                    askFiles = false
+                    val i = Intent(AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                    runCatching { ctx.startActivity(i) }
+                        .onFailure { runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
+                }) { Text("Allow", color = Green) }
+            },
+            dismissButton = {
+                TextButton(onClick = { Prefs.askedAllFiles = true; askFiles = false }) { Text("Not now", color = Muted) }
+            },
+        )
     }
 }

@@ -13,10 +13,10 @@ and download large files through TDLib (the same engine TeleTorrent uses).
 2. Repo -> Settings -> Secrets and variables -> Actions:
    * `TG_API_ID`, `TG_API_HASH` (built-in keys: the app goes straight to phone sign-in. Without them, the sign-in screen asks for keys once)
    * `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` (optional, keeps the same signing key on every build)
-3. Push to `main` (or run the workflow). First run compiles TDLib (~40-60 min), then it is cached.
-4. APKs: Actions -> run -> Artifacts. Tag `v*` also creates a GitHub release.
+3. Run the workflow by hand: Actions -> Build APK -> Run workflow. It never starts on push or commit. First run compiles TDLib (~40-60 min), then it is cached per TDLib version + ABI.
+4. APKs: Actions -> run -> Artifacts.
 
-Pin TDLib: set `TD_REF` in `.github/workflows/build.yml` to a commit SHA or tag.
+TDLib version: the `td_ref` input of the workflow. Default `1.8.15` (same version Teletorrent ships). Use `master` for the newest, or any tag/commit.
 
 ## Sign in
 
@@ -25,5 +25,9 @@ API keys are optional in the app: Settings -> API keys, or the "Custom API keys"
 
 ## Speed notes
 
-Free accounts are throttled server-side by Telegram (`FLOOD_PREMIUM_WAIT`). Extra connections cannot bypass it;
-TDLib already pipelines file parts. Raise "Parallel downloads" in Settings to run several files at once.
+Download speed depends on the TDLib build. If a newer TDLib is slower than an older one on your account, build with a different `td_ref` and compare.
+Raise "Parallel downloads" in Settings to run several files at once.
+
+## Settings
+
+Auto sync, save location (any folder, needs all-files access), battery optimization shortcut, cache / temporary files / folder sizes with clean buttons, UI scale.

@@ -10,6 +10,12 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import app.ftl.tgfetch.ui.Root
 import app.ftl.tgfetch.ui.TgTheme
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +36,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         handle(intent)
-        setContent { TgTheme { Root() } }
+        setContent {
+            val scale by Prefs.uiScale.collectAsState()
+            val base = LocalDensity.current
+            val dens = remember(base, scale) { Density(base.density * scale, base.fontScale) }
+            CompositionLocalProvider(LocalDensity provides dens) { TgTheme { Root() } }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

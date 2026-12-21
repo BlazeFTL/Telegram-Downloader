@@ -43,6 +43,7 @@ data class DlJob(
     val addedAt: Long = System.currentTimeMillis(),
     val lastProgressAt: Long = 0,
     val mini: ByteArray? = null,
+    val thumbId: Int = 0,
 ) {
     val progress: Float get() = if (size > 0) (downloaded.toFloat() / size).coerceIn(0f, 1f) else 0f
 }
@@ -101,7 +102,7 @@ object Downloads {
         if (ex != null && ex.status in setOf(Status.QUEUED, Status.DOWNLOADING, Status.PAUSED, Status.SAVING)) return@launch
         val job = DlJob(
             key = m.key, chatId = m.chatId, messageId = m.messageId, name = m.name, size = m.size,
-            kind = m.kind, mime = m.mime, fileId = m.fileId, mini = m.mini,
+            kind = m.kind, mime = m.mime, fileId = m.fileId, mini = m.mini, thumbId = m.thumbId,
         )
         jobs.value = listOf(job) + jobs.value.filter { it.key != m.key }
         save()
@@ -110,6 +111,11 @@ object Downloads {
     }
 
     fun enqueueAll(list: List<Media>) = list.forEach { enqueue(it) }
+
+    /** True while any download is queued, running, paused, saving or failed (partial data may exist). */
+    fun hasUnfinished(): Boolean = jobs.value.any { it.status != Status.DONE }
+
+    fun isSaving(): Boolean = jobs.value.any { it.status == Status.SAVING || it.status == Status.DOWNLOADING }
 
     fun pause(key: String) = scope.launch {
         val j = find(key) ?: return@launch
@@ -180,6 +186,7 @@ object Downloads {
     }
 
     fun onLoggedOut() {
+        Prefs.askedAllFiles = false
         scope.launch {
             byFile.clear()
             jobs.value = emptyList()
@@ -232,7 +239,8 @@ object Downloads {
     private suspend fun sendDownload(fileId: Int) {
         Tg.send(TdApi.DownloadFile().apply {
             this.fileId = fileId
-            priority = 32
+            // 30, so avatars and thumbnails (priority 32) never wait behind a big file
+            priority = 30
             offset = 0
             limit = 0
             synchronous = false
@@ -343,6 +351,7 @@ object Downloads {
                 put("status", j.status.name); put("downloaded", j.downloaded)
                 put("error", j.error ?: ""); put("uri", j.savedUri ?: ""); put("addedAt", j.addedAt)
                 put("mini", j.mini?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: "")
+                put("thumb", j.thumbId)
             })
         }
         Prefs.jobs = arr.toString()
@@ -364,6 +373,7 @@ object Downloads {
                         error = o.optString("error").ifBlank { null }, savedUri = o.optString("uri").ifBlank { null },
                         addedAt = o.optLong("addedAt"),
                         mini = o.optString("mini").takeIf { it.isNotBlank() }?.let { Base64.decode(it, Base64.NO_WRAP) },
+                        thumbId = o.optInt("thumb", 0),
                     )
                 )
             }

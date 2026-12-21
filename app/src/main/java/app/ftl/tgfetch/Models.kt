@@ -16,7 +16,7 @@ enum class Filter(val label: String) {
 
 enum class ChatKind { CHANNEL, GROUP, USER }
 
-class ChatItem(val id: Long, val title: String, val kind: ChatKind, val mini: ByteArray?)
+class ChatItem(val id: Long, val title: String, val kind: ChatKind, val mini: ByteArray?, val photoId: Int = 0)
 
 class Media(
     val chatId: Long,
@@ -29,11 +29,37 @@ class Media(
     val date: Int,
     val mini: ByteArray?,
     val caption: String,
+    val thumbId: Int = 0,
 ) {
     val key: String get() = "$chatId:$messageId"
 }
 
 class Page(val items: List<Media>, val next: Long)
+
+/** New media message or deleted messages in a chat, pushed by TDLib updates. */
+class MediaEvent(val chatId: Long, val media: Media?, val deleted: List<Long>)
+
+enum class SortMode(val label: String) {
+    NEWEST("Newest first"),
+    OLDEST("Oldest first"),
+    NAME_AZ("Name A-Z"),
+    NAME_ZA("Name Z-A"),
+    SIZE_DESC("Largest first"),
+    SIZE_ASC("Smallest first");
+
+    fun sort(list: List<Media>): List<Media> = when (this) {
+        NEWEST -> list.sortedWith(compareByDescending<Media> { it.date }.thenByDescending { it.messageId })
+        OLDEST -> list.sortedWith(compareBy<Media> { it.date }.thenBy { it.messageId })
+        NAME_AZ -> list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        NAME_ZA -> list.sortedWith(compareByDescending(String.CASE_INSENSITIVE_ORDER) { it.name })
+        SIZE_DESC -> list.sortedByDescending { it.size }
+        SIZE_ASC -> list.sortedBy { it.size }
+    }
+
+    companion object {
+        fun parse(s: String): SortMode = values().firstOrNull { it.name == s } ?: NEWEST
+    }
+}
 
 private fun extFor(kind: Kind, mime: String?): String {
     val fromMime = mime?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
@@ -53,41 +79,64 @@ fun mimeOf(name: String, mime: String?): String {
     return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
 }
 
+/** Works with old (selfDestructTime) and new (selfDestructType) TDLib APIs. */
+fun TdApi.Message.isSelfDestructing(): Boolean = runCatching {
+    val c = javaClass
+    val nf = runCatching { c.getField("selfDestructType").get(this) }.getOrNull()
+    if (nf != null) return@runCatching true
+    val tf = runCatching { c.getField("selfDestructTime").getInt(this) }.getOrDefault(0)
+    tf > 0
+}.getOrDefault(false)
+
+private fun thumbOf(t: TdApi.Thumbnail?): Int {
+    if (t == null) return 0
+    val f = t.format
+    val ok = f is TdApi.ThumbnailFormatJpeg || f is TdApi.ThumbnailFormatPng ||
+        f is TdApi.ThumbnailFormatWebp || f is TdApi.ThumbnailFormatGif
+    return if (ok) t.file.id else 0
+}
+
+private fun photoThumb(sizes: Array<TdApi.PhotoSize>): Int {
+    val sorted = sizes.sortedBy { maxOf(it.width, it.height) }
+    val pick = sorted.firstOrNull { maxOf(it.width, it.height) >= 160 } ?: sorted.lastOrNull()
+    return pick?.photo?.id ?: 0
+}
+
 fun TdApi.Message.toMedia(): Media? {
-    if (selfDestructType != null) return null
+    if (isSelfDestructing()) return null
     fun build(
         file: TdApi.File, name: String?, kind: Kind, mime: String?,
-        mini: TdApi.Minithumbnail?, cap: TdApi.FormattedText?,
+        mini: TdApi.Minithumbnail?, cap: TdApi.FormattedText?, thumb: Int,
     ): Media {
         val nm = name?.takeIf { it.isNotBlank() }
             ?: "${kind.label.lowercase(Locale.ROOT)}_${id}${extFor(kind, mime)}"
         val size = if (file.size > 0) file.size else file.expectedSize
-        return Media(chatId, id, file.id, nm, size, kind, mimeOf(nm, mime), date, mini?.data, cap?.text ?: "")
+        return Media(chatId, id, file.id, nm, size, kind, mimeOf(nm, mime), date, mini?.data, cap?.text ?: "", thumb)
     }
     return when (val c = content) {
         is TdApi.MessageDocument -> c.document.let {
-            build(it.document, it.fileName, Kind.DOC, it.mimeType, it.minithumbnail, c.caption)
+            build(it.document, it.fileName, Kind.DOC, it.mimeType, it.minithumbnail, c.caption, thumbOf(it.thumbnail))
         }
         is TdApi.MessageVideo -> c.video.let {
-            build(it.video, it.fileName, Kind.VIDEO, it.mimeType, it.minithumbnail, c.caption)
+            build(it.video, it.fileName, Kind.VIDEO, it.mimeType, it.minithumbnail, c.caption, thumbOf(it.thumbnail))
         }
         is TdApi.MessageAudio -> c.audio.let {
             val title = listOf(it.performer, it.title).filter { s -> s.isNotBlank() }.joinToString(" - ")
-            build(it.audio, it.fileName.ifBlank { title }, Kind.AUDIO, it.mimeType, null, c.caption)
+            build(it.audio, it.fileName.ifBlank { title }, Kind.AUDIO, it.mimeType, null, c.caption, thumbOf(it.albumCoverThumbnail))
         }
         is TdApi.MessageAnimation -> c.animation.let {
-            build(it.animation, it.fileName, Kind.ANIM, it.mimeType, it.minithumbnail, c.caption)
+            build(it.animation, it.fileName, Kind.ANIM, it.mimeType, it.minithumbnail, c.caption, thumbOf(it.thumbnail))
         }
         is TdApi.MessageVoiceNote -> c.voiceNote.let {
-            build(it.voice, null, Kind.VOICE, it.mimeType, null, c.caption)
+            build(it.voice, null, Kind.VOICE, it.mimeType, null, c.caption, 0)
         }
         is TdApi.MessageVideoNote -> c.videoNote.let {
-            build(it.video, null, Kind.VIDEO, "video/mp4", it.minithumbnail, null)
+            build(it.video, null, Kind.VIDEO, "video/mp4", it.minithumbnail, null, thumbOf(it.thumbnail))
         }
         is TdApi.MessagePhoto -> {
             val best = c.photo.sizes.maxByOrNull { s -> s.width * s.height }
             if (best == null) null
-            else build(best.photo, null, Kind.PHOTO, "image/jpeg", c.photo.minithumbnail, c.caption)
+            else build(best.photo, null, Kind.PHOTO, "image/jpeg", c.photo.minithumbnail, c.caption, photoThumb(c.photo.sizes))
         }
         else -> null
     }

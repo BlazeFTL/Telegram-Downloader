@@ -5,7 +5,11 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.ftl.tgfetch.Filter
+import app.ftl.tgfetch.Kind
 import app.ftl.tgfetch.Media
+import app.ftl.tgfetch.MediaEvent
+import app.ftl.tgfetch.Prefs
+import app.ftl.tgfetch.SortMode
 import app.ftl.tgfetch.Tg
 import kotlinx.coroutines.CancellationException
 
@@ -76,10 +80,53 @@ class MediaListState(val chatId: Long) {
             if (g == gen) loading = false
         }
     }
+
+    /** Fetches the newest page again and adds anything that is not in the list yet. */
+    suspend fun refreshTop() {
+        if (loadedKey == null) return
+        val g = gen
+        val p = Tg.searchMedia(chatId, filter, query.trim(), 0L)
+        if (g != gen) return
+        val have = items.mapTo(HashSet()) { it.key }
+        val fresh = p.items.filter { it.key !in have }
+        if (fresh.isNotEmpty()) items.addAll(0, fresh)
+    }
+
+    /** Live update from TDLib: a new file arrived or messages were deleted. */
+    fun onEvent(e: MediaEvent) {
+        if (e.chatId != chatId || loadedKey == null) return
+        val m = e.media
+        if (m != null && matches(m) && items.none { it.key == m.key }) items.add(0, m)
+        if (e.deleted.isNotEmpty()) {
+            val ids = e.deleted.toHashSet()
+            items.removeAll { it.messageId in ids }
+        }
+    }
+
+    private fun matches(m: Media): Boolean {
+        val q = query.trim()
+        if (q.isNotEmpty() && !m.name.contains(q, ignoreCase = true) && !m.caption.contains(q, ignoreCase = true)) return false
+        return when (filter) {
+            Filter.DOCS -> m.kind == Kind.DOC
+            Filter.VIDEO -> m.kind == Kind.VIDEO
+            Filter.AUDIO -> m.kind == Kind.AUDIO
+            Filter.PHOTO -> m.kind == Kind.PHOTO
+        }
+    }
 }
 
 object BrowseStore {
     private val map = HashMap<Long, MediaListState>()
     fun get(chatId: Long): MediaListState = map.getOrPut(chatId) { MediaListState(chatId) }
     fun clear() = map.clear()
+
+    private var sortState by mutableStateOf(SortMode.parse(Prefs.sortMode))
+
+    /** One sort order for every chat, remembered between launches. */
+    var sort: SortMode
+        get() = sortState
+        set(v) {
+            sortState = v
+            Prefs.sortMode = v.name
+        }
 }

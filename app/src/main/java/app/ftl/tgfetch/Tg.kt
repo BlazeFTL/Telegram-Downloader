@@ -5,7 +5,10 @@ import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.awaitAll
@@ -47,9 +50,19 @@ object Tg {
     val me = MutableStateFlow<TdApi.User?>(null)
     val chats = MutableStateFlow<List<ChatItem>>(emptyList())
 
+    /** New / deleted media pushed by TDLib while the app runs (live sync). */
+    val mediaEvents = MutableSharedFlow<MediaEvent>(extraBufferCapacity = 64)
+
+    /** Bumped each time the connection becomes ready, so open lists re-sync. */
+    val syncTick = MutableStateFlow(0)
+
     @Volatile
     var connectionReady = false
         private set
+
+    @Volatile
+    private var chatsLoaded = false
+    private var chatRefreshJob: Job? = null
 
     // ---- setup ----------------------------------------------------------
 
@@ -174,9 +187,39 @@ object Tg {
             is TdApi.UpdateAuthorizationState -> onAuth(o.authorizationState)
             is TdApi.UpdateFile -> Downloads.onFile(o.file)
             is TdApi.UpdateConnectionState -> onConn(o.state)
-            is TdApi.UpdateNewChat -> chatCache[o.chat.id] = o.chat
-            is TdApi.UpdateChatTitle -> chatCache[o.chatId]?.title = o.title
+            is TdApi.UpdateNewChat -> {
+                chatCache[o.chat.id] = o.chat
+                scheduleChatRefresh()
+            }
+            is TdApi.UpdateChatTitle -> {
+                chatCache[o.chatId]?.title = o.title
+                scheduleChatRefresh()
+            }
+            is TdApi.UpdateChatPhoto -> {
+                chatCache[o.chatId]?.photo = o.photo
+                scheduleChatRefresh()
+            }
+            is TdApi.UpdateUser -> if (o.user.id == me.value?.id) me.value = o.user
+            is TdApi.UpdateNewMessage -> {
+                val m = o.message.toMedia()
+                if (m != null) mediaEvents.tryEmit(MediaEvent(m.chatId, m, emptyList()))
+            }
+            is TdApi.UpdateDeleteMessages -> {
+                if (o.isPermanent && o.messageIds.isNotEmpty()) {
+                    mediaEvents.tryEmit(MediaEvent(o.chatId, null, o.messageIds.toList()))
+                }
+            }
             else -> {}
+        }
+    }
+
+    /** Debounced chat list refresh when TDLib reports chat changes (auto sync). */
+    private fun scheduleChatRefresh() {
+        if (!chatsLoaded || !Prefs.autoSync) return
+        chatRefreshJob?.cancel()
+        chatRefreshJob = scope.launch {
+            delay(2000)
+            runCatching { refreshChats() }
         }
     }
 
@@ -189,7 +232,10 @@ object Tg {
             is TdApi.ConnectionStateUpdating -> "Updating…"
             else -> "Connecting…"
         }
-        if (connectionReady && !was) Downloads.onReconnected()
+        if (connectionReady && !was) {
+            Downloads.onReconnected()
+            syncTick.value = syncTick.value + 1
+        }
     }
 
     private fun onAuth(s: TdApi.AuthorizationState) {
@@ -211,6 +257,7 @@ object Tg {
                 me.value = null
                 chats.value = emptyList()
                 chatCache.clear()
+                chatsLoaded = false
                 if (restarting) restarting = false else {
                     pendingPhone = null
                     loginError.value = null
@@ -254,6 +301,7 @@ object Tg {
             runCatching { send(TdApi.SetNetworkType().apply { type = TdApi.NetworkTypeOther() }) }
             runCatching { me.value = send(TdApi.GetMe()) }
             runCatching { refreshChats() }
+            chatsLoaded = true
             Downloads.onReady()
         }
     }
@@ -285,7 +333,7 @@ object Tg {
             is TdApi.ChatTypePrivate -> ChatKind.USER
             else -> return null
         }
-        return ChatItem(id, title, k, photo?.minithumbnail?.data)
+        return ChatItem(id, title, k, photo?.minithumbnail?.data, photo?.small?.id ?: 0)
     }
 
     private suspend fun chatOf(id: Long): TdApi.Chat? =
@@ -348,7 +396,55 @@ object Tg {
         val info = send(TdApi.GetMessageLinkInfo().apply { this.url = url })
         val msg = info.message
             ?: throw TdError(404, "Message not found. Join the chat first or check the link.")
-        if (msg.selfDestructType != null) throw TdError(403, "Self-destructing media can't be downloaded.")
+        if (msg.isSelfDestructing()) throw TdError(403, "Self-destructing media can't be downloaded.")
         return msg.toMedia() ?: throw TdError(400, "That message has no downloadable file.")
+    }
+
+    // ---- sync / files / storage ------------------------------------------
+
+    fun openChat(id: Long) = fire(TdApi.OpenChat().apply { chatId = id })
+
+    fun closeChat(id: Long) = fire(TdApi.CloseChat().apply { chatId = id })
+
+    /** Pulls the newest messages of a chat from the server so new files show up. */
+    suspend fun syncChat(chatId: Long) {
+        chatOf(chatId)
+        runCatching {
+            send(TdApi.GetChatHistory().apply {
+                this.chatId = chatId
+                fromMessageId = 0L
+                offset = 0
+                limit = 100
+                onlyLocal = false
+            })
+        }
+    }
+
+    /** Downloads a small file (thumbnail, avatar) and returns its local path, or null. */
+    suspend fun fetchFile(fileId: Int): String? {
+        val f = send(TdApi.DownloadFile().apply {
+            this.fileId = fileId
+            priority = 32
+            offset = 0
+            limit = 0
+            synchronous = true
+        })
+        val path = f.local.path
+        return if (f.local.isDownloadingCompleted && !path.isNullOrBlank()) path else null
+    }
+
+    /** Asks TDLib to delete every cached file it manages (not the database). */
+    suspend fun optimizeStorage() {
+        send(TdApi.OptimizeStorage().apply {
+            size = 0L
+            ttl = 0
+            count = 0
+            immunityDelay = 0
+            fileTypes = arrayOf<TdApi.FileType>()
+            chatIds = LongArray(0)
+            excludeChatIds = LongArray(0)
+            returnDeletedFileStatistics = false
+            chatLimit = 0
+        })
     }
 }

@@ -2,12 +2,17 @@ package app.ftl.tgfetch
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
 
 object Prefs {
     private lateinit var sp: SharedPreferences
 
+    /** UI scale (1.0 = system density). Observed by the activity. */
+    val uiScale = MutableStateFlow(1f)
+
     fun init(c: Context) {
         sp = c.getSharedPreferences("tgfetch", Context.MODE_PRIVATE)
+        uiScale.value = sp.getFloat("ui_scale", 1f).coerceIn(0.6f, 1.4f)
     }
 
     var apiId: Int
@@ -33,4 +38,35 @@ object Prefs {
         set(v) {
             sp.edit().putString("jobs", v).apply()
         }
+
+    var autoSync: Boolean
+        get() = sp.getBoolean("auto_sync", true)
+        set(v) {
+            sp.edit().putBoolean("auto_sync", v).apply()
+        }
+
+    var sortMode: String
+        get() = sp.getString("sort_mode", "NEWEST") ?: "NEWEST"
+        set(v) {
+            sp.edit().putString("sort_mode", v).apply()
+        }
+
+    /** Absolute folder path for finished downloads. Empty = Download/TG Downloader. */
+    var downloadDir: String
+        get() = sp.getString("download_dir", "") ?: ""
+        set(v) {
+            sp.edit().putString("download_dir", v).apply()
+        }
+
+    var askedAllFiles: Boolean
+        get() = sp.getBoolean("asked_all_files", false)
+        set(v) {
+            sp.edit().putBoolean("asked_all_files", v).apply()
+        }
+
+    fun setUiScale(v: Float) {
+        val s = v.coerceIn(0.6f, 1.4f)
+        sp.edit().putFloat("ui_scale", s).apply()
+        uiScale.value = s
+    }
 }
