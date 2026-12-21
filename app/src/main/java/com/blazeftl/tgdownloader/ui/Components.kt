@@ -2,6 +2,7 @@
 
 package com.blazeftl.tgdownloader.ui
 
+import androidx.compose.foundation.clickable
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -164,8 +165,8 @@ fun Entry(
         leading != null -> leading
         icon != null -> {
             {
-                Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer), Alignment.Center) {
-                    Icon(icon, null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Box(Modifier.size(42.dp).clip(CircleShape).background(MaterialTheme.colorScheme.let { listOf(it.primary, it.secondary, it.tertiary)[index % 3] }), Alignment.Center) {
+                    Icon(icon, null, tint = Color.White)
                 }
             }
         }
@@ -649,6 +650,24 @@ fun JobSheet(key: String, onDismiss: () -> Unit) {
                     Triple(Icons.Rounded.Event, "Added", fmtDate((j.addedAt / 1000).toInt())),
                 )
             )
+        }
+    }
+}
+
+val LocalBarPad = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
+@Composable
+fun Tile(title: String, sub: String, icon: ImageVector, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
+    Surface(modifier.height(156.dp).clip(RoundedCornerShape(32.dp)).clickable(onClick = onClick), shape = RoundedCornerShape(32.dp), color = bg, contentColor = fg) {
+        Box {
+            Box(Modifier.align(Alignment.BottomEnd).offset(30.dp, 30.dp).size(112.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(fg.copy(alpha = 0.12f)))
+            Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                ShapeIcon(icon, 48.dp, fg.copy(alpha = 0.16f), fg)
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                }
+            }
         }
     }
 }

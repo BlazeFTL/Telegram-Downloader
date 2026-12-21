@@ -167,7 +167,7 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
         }
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalBarPad.current),
         ) {
             item { Hero(stats, conn) }
             item { SectionHeader("Download from link") }
@@ -210,15 +210,10 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () 
             }
             item { SectionHeader("Browse") }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
-                    Entry(
-                        0, 2, "Saved Messages", icon = Icons.Rounded.Bookmark, supporting = "Files you saved",
-                        onClick = { goBrowse(0) }, trailing = { Chevron() },
-                    )
-                    Entry(
-                        1, 2, "Chats & channels", icon = Icons.Rounded.Forum, supporting = "Browse and search media",
-                        onClick = { goBrowse(1) }, trailing = { Chevron() },
-                    )
+                val c = MaterialTheme.colorScheme
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Tile("Saved", "Files you saved", Icons.Rounded.Bookmark, c.primary, c.onPrimary, Modifier.weight(1f)) { goBrowse(0) }
+                    Tile("Chats", "Browse and search media", Icons.Rounded.Forum, c.tertiaryContainer, c.onTertiaryContainer, Modifier.weight(1f)) { goBrowse(1) }
                 }
             }
             if (recent.isNotEmpty()) {
@@ -423,7 +418,7 @@ fun MediaBrowser(chatId: Long, modifier: Modifier = Modifier) {
         ) {
             LazyColumn(
                 Modifier.fillMaxSize(), state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectMode) 96.dp else 16.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = (if (selectMode) 96.dp else 16.dp) + LocalBarPad.current),
             ) {
                 itemsIndexed(shown, key = { _, m -> m.key }) { i, m ->
                     MediaItemRow(
@@ -450,7 +445,7 @@ fun MediaBrowser(chatId: Long, modifier: Modifier = Modifier) {
             }
             if (selectMode) {
                 Surface(
-                    Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = LocalBarPad.current).padding(12.dp).fillMaxWidth(),
                     shape = RoundedCornerShape(36.dp), color = CardBg, shadowElevation = 8.dp,
                 ) {
                     Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -528,7 +523,7 @@ private fun ChatList(onOpen: (ChatItem) -> Unit, modifier: Modifier) {
         )
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + LocalBarPad.current),
         ) {
             itemsIndexed(filtered, key = { _, c -> c.id }) { i, c ->
                 ChatRow(i, filtered.size, c, Modifier.padding(bottom = ListItemDefaults.SegmentedGap)) { onOpen(c) }
@@ -586,7 +581,7 @@ fun DownloadsScreen() {
         }
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + LocalBarPad.current),
         ) {
             if (tab < 2) item(key = "hero") { Hero(stats, conn) }
             if (tab == 0 || tab == 1) jobSection("In progress", active) { details = it }
@@ -635,6 +630,8 @@ fun SettingsScreen() {
     var autoSync by remember { mutableStateOf(Prefs.autoSync) }
     var dlPath by remember { mutableStateOf(Saver.displayPath()) }
     var dlIsDefault by remember { mutableStateOf(Saver.isDefaultDir()) }
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    androidx.activity.compose.BackHandler(page != 0) { page = 0 }
     var scale by remember { mutableFloatStateOf(Prefs.uiScale.value) }
     var confirm by remember { mutableStateOf(false) }
     var keysDialog by remember { mutableStateOf(false) }
@@ -701,11 +698,13 @@ fun SettingsScreen() {
     }
 
     Column(Modifier.fillMaxSize()) {
-        AppBar("Settings")
+        AppBar(listOf("Settings", "Downloads", "Look & feel", "Storage", "About")[page], onBack = if (page == 0) null else ({ page = 0 }))
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            state = remember(page) { androidx.compose.foundation.lazy.LazyListState() },
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + LocalBarPad.current),
         ) {
+            if (page == 0) {
             item {
                 SummaryCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -719,6 +718,21 @@ fun SettingsScreen() {
                     }
                 }
             }
+            }
+            if (page == 0) item {
+                val c = MaterialTheme.colorScheme
+                Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Tile("Downloads", "Queue and folder", Icons.Rounded.Download, c.primary, c.onPrimary, Modifier.weight(1f)) { page = 1 }
+                        Tile("Look & feel", "Theme and bottom bar", Icons.Rounded.Palette, c.tertiaryContainer, c.onTertiaryContainer, Modifier.weight(1f)) { page = 2 }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Tile("Storage", "${fmtBytes(disk.first)} free", Icons.Rounded.SdStorage, c.primaryContainer, c.onPrimaryContainer, Modifier.weight(1f)) { page = 3 }
+                        Tile("About", "BlazeFTL", Icons.Rounded.Info, c.secondary, c.onSecondary, Modifier.weight(1f)) { page = 4 }
+                    }
+                }
+            }
+            if (page == 1) {
             item { SectionHeader("Downloads") }
             item {
                 Group {
@@ -782,6 +796,8 @@ fun SettingsScreen() {
                     )
                 }
             }
+            }
+            if (page == 3) {
             item { SectionHeader("Storage") }
             item {
                 SummaryCard {
@@ -790,7 +806,8 @@ fun SettingsScreen() {
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text("Internal storage", fontWeight = FontWeight.SemiBold)
-                            Text("${fmtBytes(disk.first)} available", color = Muted)
+                            Text("${fmtBytes(disk.first)} free of ${fmtBytes(disk.second)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text("${fmtBytes(disk.second - disk.first)} used", color = Muted)
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -817,6 +834,8 @@ fun SettingsScreen() {
                     Entry(2, 3, "Download folder", icon = Icons.Rounded.Download, supporting = sizeText(folderSize))
                 }
             }
+            }
+            if (page == 2) {
             item { SectionHeader("Appearance") }
             item {
                 Entry(
@@ -843,8 +862,11 @@ fun SettingsScreen() {
                     NavOption(1, "Labels", navLabels, "All", "Active", "None")
                     NavOption(2, "Height", navSize, "Tall", "Compact")
                     NavOption(3, "Background", navColor, "Surface", "Accent")
+                    NavOption(4, "Width", navWidth, "Full", "L", "M", "S", "XS")
                 }
             }
+            }
+            if (page == 4) {
             item { SectionHeader("About") }
             item {
                 Group {
@@ -863,13 +885,14 @@ fun SettingsScreen() {
                         supporting = "No ads, analytics or own servers. Talks only to Telegram via TDLib.",
                     )
                     Entry(
-                        2, 4, "Developer: Hyperion (BlazeFTL)", icon = Icons.Rounded.Code,
+                        2, 4, "BlazeFTL", icon = Icons.Rounded.Code,
                         supporting = "github.com/BlazeFTL/Telegram-Downloader",
                         onClick = { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/BlazeFTL/Telegram-Downloader"))) } },
                         trailing = { Chevron() },
                     )
                     Entry(3, 4, "Version", icon = Icons.Rounded.Info, supporting = "TG Downloader ${BuildConfig.VERSION_NAME}")
                 }
+            }
             }
         }
     }
@@ -936,7 +959,7 @@ fun SettingsScreen() {
 
 @Composable
 private fun NavOption(i: Int, title: String, opt: Opt, vararg labels: String) =
-    Entry(i, 4, title, below = {
+    Entry(i, 5, title, below = {
         Segments(labels.map { it to null }, opt.v, { opt.v = it }, Modifier.padding(top = 8.dp), fill = true)
     })
 

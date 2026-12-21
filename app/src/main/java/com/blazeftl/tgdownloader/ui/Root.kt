@@ -290,7 +290,9 @@ fun MainScreen() {
             NavDock(tabs, tab, badge) { tab = it }
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        val float = navStyle.v != 0
+        CompositionLocalProvider(LocalBarPad provides if (float) pad.calculateBottomPadding() else 0.dp) {
+        Box(Modifier.padding(top = pad.calculateTopPadding(), bottom = if (float) 0.dp else pad.calculateBottomPadding()).fillMaxSize()) {
             when (tab) {
                 0 -> HomeScreen(
                     goBrowse = { mode -> browseMode = mode; openChat = null; tab = 1 },
@@ -301,6 +303,7 @@ fun MainScreen() {
                 2 -> DownloadsScreen()
                 else -> SettingsScreen()
             }
+        }
         }
     }
 
@@ -334,33 +337,42 @@ fun MainScreen() {
 @Composable
 private fun NavDock(tabs: List<Pair<String, ImageVector>>, sel: Int, badge: Int, pick: (Int) -> Unit) {
     val float = navStyle.v != 0
+    val pill = navStyle.v == 2
+    val row = pill && navLabels.v == 1
     val cs = MaterialTheme.colorScheme
-    Surface(
-        if (float) Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp) else Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(if (float) 40.dp else 0.dp),
-        color = if (navColor.v == 0) CardBg else cs.primaryContainer,
-        shadowElevation = if (float) 6.dp else 0.dp,
-    ) {
-        Row(
-            (if (float) Modifier else Modifier.navigationBarsPadding()).height(if (navSize.v == 0) 72.dp else 56.dp).padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically,
+    val color = if (navColor.v == 0) CardBg else cs.primaryContainer
+    val outer = if (float) Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
+    else Modifier.background(color).navigationBarsPadding()
+    Box(Modifier.fillMaxWidth().then(outer), contentAlignment = Alignment.Center) {
+        Surface(
+            Modifier.fillMaxWidth(1f - navWidth.v * 0.07f),
+            shape = RoundedCornerShape(if (float) 40.dp else 0.dp),
+            color = if (float) color else Color.Transparent,
+            contentColor = Ink,
+            shadowElevation = if (float) 6.dp else 0.dp,
         ) {
-            tabs.forEachIndexed { i, (label, icon) ->
-                val on = i == sel
-                val show = navLabels.v == 0 || (navLabels.v == 1 && on)
-                val pill = Modifier.clip(RoundedCornerShape(50)).background(if (on) cs.secondaryContainer else Color.Transparent)
-                val image: @Composable () -> Unit = {
-                    BadgedBox(badge = { if (i == 2 && badge > 0) Badge { Text("$badge") } }) {
-                        Icon(icon, label, tint = if (on) cs.onSecondaryContainer else Muted)
+            Row(Modifier.height(if (navSize.v == 0) 72.dp else 58.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                tabs.forEachIndexed { i, (label, icon) ->
+                    val on = i == sel
+                    val show = navLabels.v == 0 || (navLabels.v == 1 && on)
+                    val chip = Modifier.clip(RoundedCornerShape(50)).background(if (on) cs.primary else Color.Transparent)
+                    val fg = if (on) cs.onPrimary else Muted
+                    val image: @Composable () -> Unit = {
+                        BadgedBox(badge = { if (i == 2 && badge > 0) Badge { Text("$badge") } }) { Icon(icon, label, tint = fg) }
                     }
-                }
-                if (navStyle.v == 2) Row(pill.clickable { pick(i) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    image()
-                    if (show) Text(label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
-                } else Column(Modifier.weight(1f).clickable { pick(i) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(pill.padding(horizontal = 16.dp, vertical = 2.dp)) { image() }
-                    if (show) Text(label, style = MaterialTheme.typography.labelSmall)
+                    // The active row pill takes its own width; the rest share what is left, so it never clips.
+                    Box((if (row && on) Modifier else Modifier.weight(1f)).clickable { pick(i) }, contentAlignment = Alignment.Center) {
+                        if (row) Row(chip.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            image()
+                            if (show) Text(label, Modifier.padding(start = 6.dp), color = fg, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                        } else Column(
+                            if (pill) chip.padding(horizontal = 6.dp, vertical = 4.dp) else Modifier,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(if (pill) Modifier else chip.padding(horizontal = 14.dp, vertical = 2.dp)) { image() }
+                            if (show) Text(label, color = if (pill) fg else Ink, fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }

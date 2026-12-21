@@ -18,8 +18,8 @@ android {
         applicationId = "com.blazeftl.tgdownloader"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
 
         val apiId = cfg("TG_API_ID").toIntOrNull() ?: 0
         val apiHash = cfg("TG_API_HASH")

@@ -26,19 +26,31 @@ val navStyle = Opt("nav_style")
 val navLabels = Opt("nav_labels")
 val navSize = Opt("nav_size")
 val navColor = Opt("nav_color")
+val navWidth = Opt("nav_width")
 
 class Pal(val name: String, p: Long, s: Long = p, t: Long = p) {
     val p = Color(p); val s = Color(s); val t = Color(t)
 }
 
 val Palettes = listOf(
-    Pal("Violet", 0xFF5E35B1), Pal("Indigo", 0xFF4C4FCF), Pal("Blue", 0xFF0B61A4), Pal("Teal", 0xFF006A6A),
-    Pal("Green", 0xFF2E6C30), Pal("Amber", 0xFF855300), Pal("Orange", 0xFFA23F00), Pal("Red", 0xFFB3261E),
-    Pal("Pink", 0xFFA8306A), Pal("Mono", 0xFF46464F),
-    Pal("Orion", 0xFF4C4FCF, 0xFF7B2D8E, 0xFF466800), Pal("Ocean", 0xFF00639A, 0xFF006A6A, 0xFFB02F4A),
-    Pal("Forest", 0xFF2E6C30, 0xFF6B5E10, 0xFF9A4600), Pal("Sunset", 0xFFA23F00, 0xFFA8306A, 0xFF6B4EA2),
-    Pal("Rose", 0xFFA8306A, 0xFF8C4A50, 0xFF006B5B), Pal("Aurora", 0xFF006A6A, 0xFF5E35B1, 0xFF2E6C30),
-    Pal("Candy", 0xFF9C27B0, 0xFF0B61A4, 0xFFC2185B), Pal("Ember", 0xFFB3261E, 0xFF855300, 0xFFA23F00),
+    Pal("Violet", 0xFF6A1BFF),
+    Pal("Blue", 0xFF0061FF),
+    Pal("Cyan", 0xFF007A99),
+    Pal("Teal", 0xFF00897B),
+    Pal("Green", 0xFF108A20),
+    Pal("Lime", 0xFF567D00),
+    Pal("Amber", 0xFFA86500),
+    Pal("Orange", 0xFFE65100),
+    Pal("Red", 0xFFE3101C),
+    Pal("Pink", 0xFFE6007E),
+    Pal("Magenta", 0xFFAE00D1),
+    Pal("Black", 0xFF1F1F24),
+    Pal("Neon", 0xFF6A1BFF, 0xFFE6007E, 0xFF00897B),
+    Pal("Sunset", 0xFFE65100, 0xFFE6007E, 0xFF6A1BFF),
+    Pal("Ocean", 0xFF0061FF, 0xFF00897B, 0xFFAE00D1),
+    Pal("Jungle", 0xFF108A20, 0xFFE65100, 0xFF0061FF),
+    Pal("Candy", 0xFFE6007E, 0xFF0061FF, 0xFFA86500),
+    Pal("Fire", 0xFFE3101C, 0xFFA86500, 0xFF6A1BFF),
 )
 
 val Ink = Color(0xFF1C1B21)
@@ -51,19 +63,19 @@ private fun shade(c: Color) = lerp(c, Color.Black, 0.5f)
 
 private val scheme by derivedStateOf {
     val x = Palettes.getOrElse(themeOpt.v) { Palettes[0] }
-    val card = tint(x.p, 0.925f)
+    val card = tint(x.p, 0.87f)
     lightColorScheme(
         primary = x.p, onPrimary = Color.White,
-        primaryContainer = tint(x.p, 0.86f), onPrimaryContainer = shade(x.p),
+        primaryContainer = tint(x.p, 0.68f), onPrimaryContainer = shade(x.p),
         secondary = x.s, onSecondary = Color.White,
-        secondaryContainer = tint(x.s, 0.82f), onSecondaryContainer = shade(x.s),
+        secondaryContainer = tint(x.s, 0.7f), onSecondaryContainer = shade(x.s),
         tertiary = x.t, onTertiary = Color.White,
-        tertiaryContainer = tint(x.t, 0.84f), onTertiaryContainer = shade(x.t),
-        background = tint(x.p, 0.975f), onBackground = Ink,
-        surface = tint(x.p, 0.975f), onSurface = Ink,
-        surfaceVariant = tint(x.p, 0.9f), onSurfaceVariant = Muted,
+        tertiaryContainer = tint(x.t, 0.7f), onTertiaryContainer = shade(x.t),
+        background = tint(x.p, 0.945f), onBackground = Ink,
+        surface = tint(x.p, 0.945f), onSurface = Ink,
+        surfaceVariant = tint(x.p, 0.8f), onSurfaceVariant = Muted,
         surfaceContainerLowest = card, surfaceContainerLow = card, surfaceContainer = card,
-        surfaceContainerHigh = tint(x.p, 0.9f), surfaceContainerHighest = tint(x.p, 0.87f),
+        surfaceContainerHigh = tint(x.p, 0.8f), surfaceContainerHighest = tint(x.p, 0.76f),
         outline = lerp(x.p, Color.Gray, 0.7f), outlineVariant = tint(x.p, 0.75f),
         error = Danger, errorContainer = DangerSoft,
     )
