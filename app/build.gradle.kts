@@ -9,17 +9,17 @@ fun cfg(name: String): String =
         ?: ""
 
 android {
-    namespace = "app.ftl.tgfetch"
+    namespace = "com.blazeftl.tgdownloader"
     compileSdk {
         version = release(37) { minorApiLevel = 1 }
     }
 
     defaultConfig {
-        applicationId = "app.ftl.tgfetch"
+        applicationId = "com.blazeftl.tgdownloader"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         val apiId = cfg("TG_API_ID").toIntOrNull() ?: 0
         val apiHash = cfg("TG_API_HASH")
