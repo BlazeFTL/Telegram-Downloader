@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -7,6 +9,11 @@ fun cfg(name: String): String =
     System.getenv(name)?.takeIf { it.isNotBlank() }
         ?: (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
         ?: ""
+
+val appVersion = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+val shrink = cfg("SHRINK") != "false"
 
 android {
     namespace = "com.blazeftl.tgdownloader"
@@ -18,8 +25,8 @@ android {
         applicationId = "com.blazeftl.tgdownloader"
         minSdk = 29
         targetSdk = 34
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = appVersion.getProperty("VERSION_CODE").trim().toInt()
+        versionName = appVersion.getProperty("VERSION_NAME").trim()
 
         val apiId = cfg("TG_API_ID").toIntOrNull() ?: 0
         val apiHash = cfg("TG_API_HASH")
@@ -41,24 +48,32 @@ android {
 
     signingConfigs {
         create("release") {
-            val ks = System.getenv("KEYSTORE_FILE")
-            if (ks != null && File(ks).exists()) {
-                storeFile = File(ks)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
-            }
+            storeFile = file("ci.keystore")
+            storePassword = "tgdownloader"
+            keyAlias = "tgdownloader"
+            keyPassword = "tgdownloader"
         }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            isMinifyEnabled = shrink
+            isShrinkResources = shrink
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = if (System.getenv("KEYSTORE_FILE") != null)
-                signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
+        debug {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
+    if (shrink) {
+        androidResources.localeFilters += "en"
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildFeatures {
@@ -73,6 +88,12 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        jniLibs.useLegacyPackaging = shrink
+        if (shrink) {
+            resources.excludes += listOf(
+                "DebugProbesKt.bin", "kotlin-tooling-metadata.json", "kotlin/**", "META-INF/*.version",
+            )
+        }
     }
 }
 

@@ -4,64 +4,114 @@ name: Build APK
 on:
   workflow_dispatch:
     inputs:
+      release:
+        description: Make a GitHub release (all arches + universal)
+        type: boolean
+        default: false
+      bump_version:
+        description: Bump version (1.0.9 -> 1.1.0)
+        type: boolean
+        default: false
+      shrink:
+        description: Reduce APK size (R8, resource shrink, compressed libs)
+        type: boolean
+        default: true
       abi:
-        description: Target ABI(s) to build
+        description: ABI to build (ignored for releases)
         type: choice
         default: arm64-v8a
         options:
           - arm64-v8a
           - armeabi-v7a
-          - arm64-v8a armeabi-v7a
           - x86_64
           - x86
-          - arm64-v8a armeabi-v7a x86_64 x86
+          - all
       td_ref:
-        description: 'TDLib version: 1.8.15 (same as Teletorrent), master (newest), or any tag/commit'
+        description: 'TDLib version, tag, commit or master'
         type: string
         default: '1.8.15'
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
 env:
-  # Changing TD_CACHE_VERSION rebuilds TDLib. Each TDLib ref + ABI selection has its own cache entry.
+  TD_REF: ${{ inputs.td_ref || '1.8.15' }}
+  # Changing TD_CACHE_VERSION rebuilds TDLib. Each TDLib ref + ABI has its own cache entry.
   TD_CACHE_VERSION: v3
 
 jobs:
-  build:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      abis: ${{ steps.plan.outputs.abis }}
+      version_name: ${{ steps.plan.outputs.version_name }}
+      version_code: ${{ steps.plan.outputs.version_code }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Plan build
+        id: plan
+        env:
+          RELEASE: ${{ inputs.release }}
+          BUMP: ${{ inputs.bump_version }}
+          ABI: ${{ inputs.abi }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE" = true ] || [ "$ABI" = all ]; then
+            ABIS="arm64-v8a armeabi-v7a x86_64 x86"
+          else
+            ABIS="$ABI"
+          fi
+          . ./version.properties
+          if [ "$BUMP" = true ]; then
+            IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION_NAME"
+            PATCH=$((PATCH + 1))
+            if [ "$PATCH" -gt 9 ]; then PATCH=0; MINOR=$((MINOR + 1)); fi
+            if [ "$MINOR" -gt 9 ]; then MINOR=0; MAJOR=$((MAJOR + 1)); fi
+            VERSION_NAME="$MAJOR.$MINOR.$PATCH"
+            VERSION_CODE=$((VERSION_CODE + 1))
+          fi
+          if [ "$RELEASE" = true ] && git ls-remote --exit-code --tags origin "refs/tags/v$VERSION_NAME" >/dev/null; then
+            echo "::error::Release v$VERSION_NAME already exists. Tick 'Bump version'."
+            exit 1
+          fi
+          {
+            echo "abis=$ABIS"
+            echo "matrix=$(jq -cn --arg a "$ABIS" '$a | split(" ")')"
+            echo "version_name=$VERSION_NAME"
+            echo "version_code=$VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
+          echo "Building v$VERSION_NAME ($VERSION_CODE) for: $ABIS"
+
+  tdlib:
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
-      TD_REF: ${{ inputs.td_ref || '1.8.15' }}
-      TG_API_ID: ${{ secrets.TG_API_ID }}
-      TG_API_HASH: ${{ secrets.TG_API_HASH }}
-      KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      ABIS: ${{ matrix.abi }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check TDLib cache
+        id: tdcache
+        uses: actions/cache/restore@v6
+        with:
+          path: tdlib-out
+          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-${{ matrix.abi }}
+          lookup-only: true
 
-      - name: Resolve ABIs
-        env:
-          IN_ABI: ${{ inputs.abi }}
-        run: |
-          ABIS="${IN_ABI:-arm64-v8a}"
-          echo "Building ABIs: $ABIS"
-          echo "ABIS=$ABIS" >> "$GITHUB_ENV"
-          echo "ABI_KEY=${ABIS// /_}" >> "$GITHUB_ENV"
-
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
+        if: steps.tdcache.outputs.cache-hit != 'true'
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Restore TDLib build cache
-        id: tdcache
-        uses: actions/cache/restore@v4
-        with:
-          path: tdlib-out
-          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-${{ env.ABI_KEY }}
 
       - name: Build TDLib from official source
         if: steps.tdcache.outputs.cache-hit != 'true'
@@ -89,14 +139,10 @@ jobs:
           git checkout -q "$C"
           echo "TDLib ref '$REF' -> commit $C"
           grep -m1 -E 'project\(TDLib' CMakeLists.txt
-          echo "---- download/upload session counts in this TDLib ----"
-          grep -n -E 'session_count|is_premium|SessionMultiProxy' td/telegram/net/NetQueryDispatcher.cpp || true
-          echo "------------------------------------------------------"
           cd example/android
-          # build only the selected ABIs
+          # build only the selected ABI
           export SEL_ABIS="$ABIS"
           sed -i -E 's/for ABI in [^;]*;/for ABI in ${SEL_ABIS} ;/' build-openssl.sh build-tdlib.sh
-          grep -n "for ABI in" build-openssl.sh build-tdlib.sh
           grep -q 'SEL_ABIS' build-openssl.sh
           grep -q 'SEL_ABIS' build-tdlib.sh
           ./check-environment.sh
@@ -109,10 +155,61 @@ jobs:
 
       - name: Save TDLib build cache
         if: steps.tdcache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: tdlib-out
-          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-${{ env.ABI_KEY }}
+          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-${{ matrix.abi }}
+
+  build:
+    needs: [prepare, tdlib]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ABIS: ${{ needs.prepare.outputs.abis }}
+      VERSION_NAME: ${{ needs.prepare.outputs.version_name }}
+      VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+      SHRINK: ${{ inputs.shrink }}
+      TG_API_ID: ${{ secrets.TG_API_ID }}
+      TG_API_HASH: ${{ secrets.TG_API_HASH }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set version
+        run: printf 'VERSION_NAME=%s\nVERSION_CODE=%s\n' "$VERSION_NAME" "$VERSION_CODE" > version.properties
+
+      - name: Restore TDLib (arm64-v8a)
+        if: contains(fromJSON(needs.prepare.outputs.matrix), 'arm64-v8a')
+        uses: actions/cache/restore@v6
+        with:
+          path: tdlib-out
+          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-arm64-v8a
+          fail-on-cache-miss: true
+
+      - name: Restore TDLib (armeabi-v7a)
+        if: contains(fromJSON(needs.prepare.outputs.matrix), 'armeabi-v7a')
+        uses: actions/cache/restore@v6
+        with:
+          path: tdlib-out
+          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-armeabi-v7a
+          fail-on-cache-miss: true
+
+      - name: Restore TDLib (x86_64)
+        if: contains(fromJSON(needs.prepare.outputs.matrix), 'x86_64')
+        uses: actions/cache/restore@v6
+        with:
+          path: tdlib-out
+          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-x86_64
+          fail-on-cache-miss: true
+
+      - name: Restore TDLib (x86)
+        if: contains(fromJSON(needs.prepare.outputs.matrix), 'x86')
+        uses: actions/cache/restore@v6
+        with:
+          path: tdlib-out
+          key: tdlib-${{ env.TD_REF }}-${{ env.TD_CACHE_VERSION }}-x86
+          fail-on-cache-miss: true
 
       - name: Install TDLib into app
         run: |
@@ -125,20 +222,16 @@ jobs:
             mkdir -p app/src/main/jniLibs/$abi
             cp tdlib-out/libs/$abi/libtdjni.so app/src/main/jniLibs/$abi/
           done
-          ls -la app/src/main/jniLibs/*
 
-      - name: Prepare signing key
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          else
-            echo "No KEYSTORE_BASE64 secret: APK will be signed with a temporary debug key (updates will not install over older builds)."
-          fi
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
+          cache-provider: basic
 
       - name: Build release APKs
         run: |
@@ -149,8 +242,98 @@ jobs:
           done
           exit 1
 
-      - name: Upload APKs
-        uses: actions/upload-artifact@v4
+      - name: Name APKs
+        run: |
+          set -eo pipefail
+          mkdir dist
+          for f in app/build/outputs/apk/release/*.apk; do
+            abi=$(basename "$f" -release.apk)
+            cp "$f" "dist/TGDownloader-v$VERSION_NAME-${abi#app-}.apk"
+          done
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('dist/*-universal.apk') != ''
         with:
-          name: TelegramDownloader-apks
-          path: app/build/outputs/apk/release/*.apk
+          path: dist/*-universal.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('dist/*-arm64-v8a.apk') != ''
+        with:
+          path: dist/*-arm64-v8a.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('dist/*-armeabi-v7a.apk') != ''
+        with:
+          path: dist/*-armeabi-v7a.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('dist/*-x86_64.apk') != ''
+        with:
+          path: dist/*-x86_64.apk
+          archive: false
+
+      - uses: actions/upload-artifact@v7
+        if: hashFiles('dist/*-x86.apk') != ''
+        with:
+          path: dist/*-x86.apk
+          archive: false
+
+      - name: Generate changelog
+        if: inputs.release
+        run: |
+          set -euo pipefail
+          PREV=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$GITHUB_SHA" 2>/dev/null || true)
+          if [ -n "$PREV" ]; then RANGE=("$PREV..$GITHUB_SHA"); else RANGE=(-n 30 "$GITHUB_SHA"); fi
+          LOG=$(git log "${RANGE[@]}" --no-merges --pretty='%s%x09%h' \
+            | awk -F'\t' '$1 !~ /^(chore: release |Add files via upload$)/ && !seen[$1]++ { print "- " $1 " (" $2 ")" }')
+          section() {
+            if [ -n "$2" ]; then printf '### %s\n%s\n\n' "$1" "$2"; fi
+          }
+          NEW='^- (feat|add|new)'
+          FIX='^- fix'
+          {
+            section "New" "$(grep -iE "$NEW" <<< "$LOG" || true)"
+            section "Fixes" "$(grep -iE "$FIX" <<< "$LOG" || true)"
+            section "Changes" "$(grep -viE "$NEW|$FIX" <<< "$LOG" || true)"
+            if [ -n "$PREV" ]; then
+              printf '<details><summary>Files changed</summary>\n\n```\n'
+              git diff --name-status "$PREV" "$GITHUB_SHA" | awk 'NR <= 100'
+              printf '```\n</details>\n\n'
+              printf '**Full diff:** %s/%s/compare/%s...v%s\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$PREV" "$VERSION_NAME"
+            fi
+            printf '### Which APK?\n'
+            printf -- '- `arm64-v8a`: most phones\n- `armeabi-v7a`: older 32-bit phones\n'
+            printf -- '- `x86_64` / `x86`: emulators, Chromebooks\n- `universal`: any device, larger file\n'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Commit version bump
+        id: commit
+        if: inputs.bump_version
+        run: |
+          set -eo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add version.properties
+          git commit -m "chore: release v$VERSION_NAME"
+          if git push origin "HEAD:$GITHUB_REF_NAME"; then
+            echo "target=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          else
+            git pull --rebase origin "$GITHUB_REF_NAME"
+            git push origin "HEAD:$GITHUB_REF_NAME"
+          fi
+
+      - name: Publish release
+        if: inputs.release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ steps.commit.outputs.target || github.sha }}
+        run: |
+          gh release create "v$VERSION_NAME" dist/*.apk \
+            --target "$TARGET" \
+            --title "TG Downloader v$VERSION_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md"
