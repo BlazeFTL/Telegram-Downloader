@@ -72,6 +72,7 @@ class DownloadService : Service() {
             "${s.active} active · ${s.queued} queued" + if (s.eta >= 0) " · ${fmtEta(s.eta)} left" else ""
         return NotificationCompat.Builder(this, CH)
             .setSmallIcon(R.drawable.ic_stat)
+            .setColor(0xFF5E35B1.toInt())
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(open)

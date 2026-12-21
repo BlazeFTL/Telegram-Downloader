@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.ftl.tgfetch.ui
 
@@ -7,62 +7,33 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.HourglassTop
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.InsertDriveFile
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,6 +43,7 @@ import androidx.core.content.FileProvider
 import app.ftl.tgfetch.ChatItem
 import app.ftl.tgfetch.ChatKind
 import app.ftl.tgfetch.DlJob
+import app.ftl.tgfetch.Downloads
 import app.ftl.tgfetch.Kind
 import app.ftl.tgfetch.Media
 import app.ftl.tgfetch.Stats
@@ -82,90 +54,251 @@ import app.ftl.tgfetch.fmtEta
 import app.ftl.tgfetch.fmtSpeed
 import app.ftl.tgfetch.speedParts
 import java.io.File
+import java.util.Locale
 
-fun kindIcon(k: Kind): ImageVector = when (k) {
-    Kind.VIDEO, Kind.ANIM -> Icons.Rounded.Movie
-    Kind.AUDIO, Kind.VOICE -> Icons.Rounded.MusicNote
-    Kind.PHOTO -> Icons.Rounded.Image
-    Kind.DOC -> Icons.Rounded.InsertDriveFile
+// ------------------------------------------------------------------ Files
+
+class Look(val icon: ImageVector, val bg: Color, val fg: Color)
+
+private val archiveExt = setOf("zip", "rar", "7z", "tar", "gz", "xz", "zst", "001", "002", "003")
+private val apkExt = setOf("apk", "apks", "apkm", "xapk")
+private val videoExt = setOf("mp4", "mkv", "webm", "avi", "mov")
+
+fun lookOf(kind: Kind, name: String): Look {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    val pink = Color(0xFFFFDCE8)
+    val onPink = Color(0xFF8E2455)
+    return when {
+        ext in archiveExt -> Look(Icons.Rounded.FolderZip, Color(0xFFFFEABD), Color(0xFF805000))
+        ext == "pdf" -> Look(Icons.Rounded.PictureAsPdf, DangerSoft, Danger)
+        ext in apkExt -> Look(Icons.Rounded.Android, Color(0xFFDCF3DD), Color(0xFF1B6B2A))
+        kind == Kind.VIDEO || ext in videoExt -> Look(Icons.Rounded.Movie, Lavender, Primary)
+        kind == Kind.ANIM -> Look(Icons.Rounded.Gif, Lavender, Primary)
+        kind == Kind.AUDIO -> Look(Icons.Rounded.Headphones, pink, onPink)
+        kind == Kind.VOICE -> Look(Icons.Rounded.Mic, pink, onPink)
+        kind == Kind.PHOTO -> Look(Icons.Rounded.Image, Color(0xFFD6ECFF), Color(0xFF0F5784))
+        else -> Look(Icons.Rounded.Description, TrackBg, Muted)
+    }
 }
+
+private fun fileUri(ctx: Context, s: String): Uri =
+    if (s.startsWith("content://")) Uri.parse(s)
+    else FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(s))
 
 fun openSaved(ctx: Context, uriStr: String, mime: String) {
     runCatching {
-        val uri = if (uriStr.startsWith("content://")) Uri.parse(uriStr)
-        else FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", File(uriStr))
-        val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(fileUri(ctx, uriStr), mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(i)
     }.onFailure { Toast.makeText(ctx, "No app found to open this file", Toast.LENGTH_SHORT).show() }
 }
 
+fun shareSaved(ctx: Context, uriStr: String, mime: String) {
+    runCatching {
+        val i = Intent(Intent.ACTION_SEND).setType(mime)
+            .putExtra(Intent.EXTRA_STREAM, fileUri(ctx, uriStr))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(Intent.createChooser(i, "Share file").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure { Toast.makeText(ctx, "Could not share this file", Toast.LENGTH_SHORT).show() }
+}
+
+// ------------------------------------------------------------------ Basics
+
 @Composable
 fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Green,
-    unfocusedBorderColor = Line,
-    focusedContainerColor = Color.White,
-    unfocusedContainerColor = Color.White,
-    cursorColor = Green,
+    focusedContainerColor = CardBg,
+    unfocusedContainerColor = CardBg,
 )
 
 @Composable
-fun Panel(
-    modifier: Modifier = Modifier,
-    color: Color = Color.White,
-    pad: Dp = 16.dp,
-    content: @Composable ColumnScope.() -> Unit,
+fun AppBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(26.dp),
-        color = color,
-        border = if (color == Color.White) BorderStroke(1.dp, Line) else null,
-    ) { Column(Modifier.padding(pad), content = content) }
+    TopAppBar(
+        title = {
+            Column {
+                Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        },
+        navigationIcon = {
+            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+        },
+        actions = actions,
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg, scrolledContainerColor = Bg),
+    )
 }
 
 @Composable
-fun Pills(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun SectionHeader(text: String, trailing: (@Composable () -> Unit)? = null) {
     Row(
-        modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.White)
-            .padding(4.dp)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        options.forEachIndexed { i, label ->
-            val on = i == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(50))
-                    .background(if (on) Green else Color.Transparent)
-                    .clickable { onSelect(i) }
-                    .padding(vertical = 10.dp),
-                contentAlignment = Alignment.Center,
+        Text(text, color = Primary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        trailing?.invoke()
+    }
+}
+
+/** One row of a segmented list group. */
+@Composable
+fun Entry(
+    index: Int,
+    count: Int,
+    title: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    supporting: String? = null,
+    onClick: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    below: (@Composable () -> Unit)? = null,
+) {
+    val shapes = ListItemDefaults.segmentedShapes(index, count)
+    val colors = ListItemDefaults.segmentedColors(containerColor = CardBg)
+    val lead: (@Composable () -> Unit)? = when {
+        leading != null -> leading
+        icon != null -> {
+            { Icon(icon, null) }
+        }
+        else -> null
+    }
+    val sub: (@Composable () -> Unit)? = if (supporting == null && below == null) null else {
+        {
+            Column {
+                if (supporting != null) Text(supporting)
+                below?.invoke()
+            }
+        }
+    }
+    val head: @Composable () -> Unit = {
+        Text(title, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+    if (onClick != null) SegmentedListItem(
+        onClick = onClick, shapes = shapes, modifier = modifier, leadingContent = lead, trailingContent = trailing,
+        supportingContent = sub, verticalAlignment = Alignment.CenterVertically, colors = colors, content = head,
+    ) else SegmentedListItem(
+        shapes = shapes, modifier = modifier, leadingContent = lead, trailingContent = trailing,
+        supportingContent = sub, verticalAlignment = Alignment.CenterVertically, colors = colors, content = head,
+    )
+}
+
+@Composable
+fun Chevron() = Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
+
+@Composable
+fun SummaryCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = Lavender) {
+        Column(Modifier.padding(20.dp), content = content)
+    }
+}
+
+@Composable
+fun Pill(text: String, icon: ImageVector, color: Color = CardBg) {
+    Surface(shape = CircleShape, color = color) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(16.dp), tint = Primary)
+            Spacer(Modifier.width(6.dp))
+            Text(text, style = MaterialTheme.typography.labelMedium, color = Ink, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun ShapeIcon(icon: ImageVector, size: Dp, bg: Color = Lavender, fg: Color = Primary) {
+    Box(
+        Modifier.size(size).clip(MaterialShapes.Cookie9Sided.toShape()).background(bg),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, Modifier.size(size * 0.45f), tint = fg) }
+}
+
+@Composable
+fun EmptyState(icon: ImageVector, text: String) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        ShapeIcon(icon, 88.dp)
+        Spacer(Modifier.height(12.dp))
+        Text(text, color = Muted)
+    }
+}
+
+@Composable
+fun BigButton(
+    text: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    busy: Boolean = false,
+) {
+    Button(
+        onClick = onClick, shapes = ButtonDefaults.shapes(), enabled = enabled && !busy,
+        modifier = modifier.fillMaxWidth().height(56.dp),
+    ) {
+        if (busy) LoadingIndicator(Modifier.size(24.dp)) else Icon(icon, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Connected toggle button group. */
+@Composable
+fun Segments(
+    options: List<Pair<String, ImageVector?>>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    fill: Boolean = false,
+) {
+    val row = if (fill) modifier.fillMaxWidth() else modifier.horizontalScroll(rememberScrollState())
+    Row(row, horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+        options.forEachIndexed { i, (label, icon) ->
+            val cell = if (fill) Modifier.weight(1f) else Modifier
+            ToggleButton(
+                checked = i == selected,
+                onCheckedChange = { onSelect(i) },
+                modifier = cell.semantics { role = Role.RadioButton },
+                shapes = when (i) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                colors = ToggleButtonDefaults.colors(containerColor = CardBg),
+                contentPadding = PaddingValues(horizontal = if (fill) 4.dp else 16.dp),
             ) {
-                Text(label, color = if (on) Color.White else Muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                if (icon != null) {
+                    Icon(icon, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                }
+                Text(label, maxLines = 1, softWrap = false)
             }
         }
     }
 }
 
 @Composable
-fun Thumb(mini: ByteArray?, icon: ImageVector, size: Dp = 52.dp, round: Boolean = false, fileId: Int = 0) {
+fun Thumb(
+    mini: ByteArray?,
+    fileId: Int,
+    look: Look,
+    size: Dp = 52.dp,
+    shape: Shape = RoundedCornerShape(16.dp),
+    play: Boolean = false,
+) {
     val bmp = remember(mini) {
         mini?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
     }
     val px = with(LocalDensity.current) { size.roundToPx() }
     val real by rememberRemoteImage(fileId, px)
-    Box(
-        Modifier
-            .size(size)
-            .clip(if (round) CircleShape else RoundedCornerShape(16.dp))
-            .background(Tint),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(Modifier.size(size).clip(shape).background(look.bg), contentAlignment = Alignment.Center) {
         val img = real ?: bmp
-        if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Icon(icon, null, tint = Green)
+        if (img != null) {
+            Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (play) Icon(Icons.Rounded.PlayArrow, null, tint = Color.White)
+        } else Icon(look.icon, null, tint = look.fg)
     }
 }
 
@@ -174,62 +307,55 @@ fun Thumb(mini: ByteArray?, icon: ImageVector, size: Dp = 52.dp, round: Boolean 
 fun Avatar(fileId: Int, name: String, size: Dp) {
     val px = with(LocalDensity.current) { size.roundToPx() }
     val real by rememberRemoteImage(fileId, px)
-    Box(
-        Modifier.size(size).clip(CircleShape).background(Green),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(Modifier.size(size).clip(CircleShape).background(Primary), contentAlignment = Alignment.Center) {
         val img = real
         if (img != null) Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Text(
             name.trim().take(1).uppercase().ifBlank { "?" },
-            color = Lime, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.42f).sp,
+            color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = (size.value * 0.42f).sp,
         )
     }
 }
 
-class NavTab(val label: String, val icon: ImageVector, val badge: Int = 0)
+// ------------------------------------------------------------------ Progress
 
-/** Floating pill bar: selected tab gets a tinted rounded highlight. */
+/** Wavy bar. A null progress means indeterminate; the wave is flat when not running. */
 @Composable
-fun FloatingNavBar(tabs: List<NavTab>, selected: Int, onSelect: (Int) -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Surface(
-            modifier = Modifier.widthIn(max = 380.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(34.dp), color = Color.White,
-            shadowElevation = 12.dp, border = BorderStroke(1.dp, Line),
-        ) {
-            Row(
-                Modifier.padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                tabs.forEachIndexed { i, t ->
-                    val on = i == selected
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(26.dp))
-                            .background(if (on) LimeSoft else Color.Transparent)
-                            .clickable { onSelect(i) }
-                            .padding(vertical = 9.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        BadgedBox(badge = { if (t.badge > 0) Badge { Text("${t.badge}") } }) {
-                            Icon(t.icon, t.label, tint = if (on) Green else Muted, modifier = Modifier.size(24.dp))
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            t.label, fontSize = 11.sp, maxLines = 1, softWrap = false,
-                            color = if (on) Green else Muted,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                        )
-                    }
-                }
+fun WavyBar(progress: Float?, running: Boolean, modifier: Modifier = Modifier) {
+    val m = modifier.fillMaxWidth()
+    if (progress == null) {
+        LinearWavyProgressIndicator(modifier = m)
+    } else {
+        val p by animateFloatAsState(progress, WavyProgressIndicatorDefaults.ProgressAnimationSpec, label = "progress")
+        LinearWavyProgressIndicator(progress = { p }, modifier = m, amplitude = { if (running) 1f else 0f })
+    }
+}
+
+fun jobLine(j: DlJob): String = when (j.status) {
+    Status.DOWNLOADING -> "${(j.progress * 100).toInt()}% · ${fmtBytes(j.downloaded)} of ${fmtBytes(j.size)} · ${fmtSpeed(j.speed)}"
+    Status.QUEUED -> "Queued · ${fmtBytes(j.size)}"
+    Status.PAUSED -> "Paused · ${fmtBytes(j.downloaded)} of ${fmtBytes(j.size)}"
+    Status.SAVING -> "Saving to Downloads…"
+    Status.DONE -> "Saved · ${fmtBytes(j.size)}"
+    Status.FAILED -> j.error ?: "Failed"
+}
+
+@Composable
+fun JobProgress(j: DlJob) {
+    Column {
+        if (j.status == Status.DOWNLOADING || j.status == Status.PAUSED || j.status == Status.SAVING) {
+            val progress: Float? = when {
+                j.status == Status.SAVING -> null
+                j.size > 0 -> j.progress
+                j.status == Status.DOWNLOADING -> null
+                else -> 0f
             }
+            WavyBar(progress, j.status == Status.DOWNLOADING, Modifier.padding(vertical = 4.dp))
         }
+        Text(
+            jobLine(j), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            color = if (j.status == Status.FAILED) Danger else Color.Unspecified,
+        )
     }
 }
 
@@ -240,55 +366,59 @@ fun ActionButton(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onOpen: () -> Unit,
-    size: Dp = 44.dp,
 ) {
     val st = j?.status
-    val bg = when (st) {
-        null -> Lime
-        Status.DONE -> Green
-        Status.FAILED -> DangerSoft
-        else -> Tint
-    }
-    Box(
-        Modifier
-            .size(size)
-            .clip(CircleShape)
-            .background(bg)
-            .clickable {
-                when (st) {
-                    null -> onStart()
-                    Status.QUEUED, Status.DOWNLOADING -> onPause()
-                    Status.PAUSED, Status.FAILED -> onResume()
-                    Status.DONE -> onOpen()
-                    Status.SAVING -> {}
+    Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+        if (st == Status.SAVING) {
+            LoadingIndicator(Modifier.size(44.dp))
+        } else {
+            var ring = false
+            if (j != null && (st == Status.DOWNLOADING || st == Status.PAUSED) && j.size > 0) {
+                ring = true
+                val value = j.progress
+                CircularWavyProgressIndicator(
+                    progress = { value }, modifier = Modifier.size(52.dp),
+                    amplitude = { if (st == Status.DOWNLOADING) 1f else 0f },
+                )
+            }
+            val failed = st == Status.FAILED
+            FilledTonalIconButton(
+                onClick = {
+                    when (st) {
+                        null -> onStart()
+                        Status.QUEUED, Status.DOWNLOADING -> onPause()
+                        Status.PAUSED, Status.FAILED -> onResume()
+                        Status.DONE -> onOpen()
+                        Status.SAVING -> {}
+                    }
+                },
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(if (ring) 38.dp else 44.dp),
+                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                    containerColor = if (failed) DangerSoft else Lavender,
+                    contentColor = if (failed) Danger else Primary,
+                ),
+            ) {
+                val (icon, label) = when (st) {
+                    null -> Icons.Rounded.Download to "Download"
+                    Status.QUEUED -> Icons.Rounded.HourglassTop to "Queued"
+                    Status.DOWNLOADING -> Icons.Rounded.Pause to "Pause"
+                    Status.PAUSED -> Icons.Rounded.PlayArrow to "Resume"
+                    Status.FAILED -> Icons.Rounded.Refresh to "Retry"
+                    else -> Icons.AutoMirrored.Rounded.OpenInNew to "Open"
                 }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        when (st) {
-            null -> Icon(Icons.Rounded.Download, "Download", tint = Green)
-            Status.QUEUED -> Icon(Icons.Rounded.HourglassTop, "Queued", tint = Muted)
-            Status.DOWNLOADING, Status.PAUSED -> if (j != null) {
-                if (j.size > 0) CircularProgressIndicator(
-                    progress = { j.progress }, modifier = Modifier.size(size), color = Green,
-                    trackColor = Line, strokeWidth = 3.dp,
-                ) else if (st == Status.DOWNLOADING) CircularProgressIndicator(
-                    modifier = Modifier.size(size), color = Green, strokeWidth = 3.dp,
-                )
-                Icon(
-                    if (st == Status.DOWNLOADING) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    null, tint = Green, modifier = Modifier.size(20.dp),
-                )
-            } else Unit
-            Status.SAVING -> CircularProgressIndicator(modifier = Modifier.size(size - 14.dp), color = Green, strokeWidth = 3.dp)
-            Status.DONE -> Icon(Icons.Rounded.Check, "Open", tint = Color.White)
-            Status.FAILED -> Icon(Icons.Rounded.Refresh, "Retry", tint = Danger)
+                Icon(icon, label, Modifier.size(if (ring) 20.dp else 24.dp))
+            }
         }
     }
 }
 
+// ------------------------------------------------------------------ Rows
+
 @Composable
 fun MediaRow(
+    index: Int,
+    count: Int,
     m: Media,
     job: DlJob?,
     selected: Boolean,
@@ -299,167 +429,222 @@ fun MediaRow(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = if (selected) LimeSoft else Color.White,
-        border = BorderStroke(1.dp, if (selected) Green else Line),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-    ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(m.mini, kindIcon(m.kind), fileId = m.thumbId)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(m.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Ink)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "${m.kind.label} · ${if (m.size > 0) fmtBytes(m.size) else "?"} · ${fmtDate(m.date)}",
-                    fontSize = 12.sp, color = Muted, maxLines = 1,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            if (selectMode) {
-                Box(
-                    Modifier.size(26.dp).clip(CircleShape)
-                        .background(if (selected) Green else Tint),
-                    contentAlignment = Alignment.Center,
-                ) { if (selected) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
-            } else {
-                ActionButton(job, onStart, onPause, onResume, onOpen)
-            }
-        }
-    }
+    SegmentedListItem(
+        selected = selected,
+        onClick = onClick,
+        shapes = ListItemDefaults.segmentedShapes(index, count),
+        modifier = modifier,
+        onLongClick = onLongClick,
+        colors = ListItemDefaults.segmentedColors(containerColor = CardBg),
+        verticalAlignment = Alignment.CenterVertically,
+        leadingContent = { Thumb(m.mini, m.thumbId, lookOf(m.kind, m.name), play = m.kind == Kind.VIDEO) },
+        trailingContent = {
+            if (selectMode) Icon(
+                if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null,
+                tint = if (selected) Primary else Muted,
+            ) else ActionButton(job, onStart, onPause, onResume, onOpen)
+        },
+        supportingContent = {
+            if (job != null && job.status != Status.DONE) JobProgress(job)
+            else Text("${m.kind.label} · ${if (m.size > 0) fmtBytes(m.size) else "?"} · ${fmtDate(m.date)}", maxLines = 1)
+        },
+        content = { Text(m.name, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+    )
 }
 
 @Composable
-fun JobRow(
-    j: DlJob,
-    onPause: () -> Unit,
-    onResume: () -> Unit,
-    onOpen: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    Panel(Modifier.fillMaxWidth(), pad = 14.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Thumb(j.mini, kindIcon(j.kind), 48.dp, fileId = j.thumbId)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(j.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = Ink)
-                Spacer(Modifier.height(2.dp))
-                val line = when (j.status) {
-                    Status.DOWNLOADING -> "${fmtBytes(j.downloaded)} / ${fmtBytes(j.size)} · ${fmtSpeed(j.speed)}"
-                    Status.QUEUED -> "Queued · ${fmtBytes(j.size)}"
-                    Status.PAUSED -> "Paused · ${(j.progress * 100).toInt()}% of ${fmtBytes(j.size)}"
-                    Status.SAVING -> "Saving to Downloads…"
-                    Status.DONE -> "Saved · ${fmtBytes(j.size)}"
-                    Status.FAILED -> j.error ?: "Failed"
+fun JobRow(index: Int, count: Int, j: DlJob, modifier: Modifier = Modifier, onDetails: () -> Unit) {
+    val ctx = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    val open: () -> Unit = { j.savedUri?.let { openSaved(ctx, it, j.mime) } }
+    SegmentedListItem(
+        onClick = { if (j.status == Status.DONE) open() else onDetails() },
+        shapes = ListItemDefaults.segmentedShapes(index, count),
+        modifier = modifier,
+        colors = ListItemDefaults.segmentedColors(containerColor = CardBg),
+        verticalAlignment = Alignment.CenterVertically,
+        leadingContent = { Thumb(j.mini, j.thumbId, lookOf(j.kind, j.name), play = j.kind == Kind.VIDEO) },
+        trailingContent = {
+            if (j.status == Status.DONE) Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Open") }, onClick = { menu = false; open() },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share") },
+                        onClick = { menu = false; j.savedUri?.let { shareSaved(ctx, it, j.mime) } },
+                        leadingIcon = { Icon(Icons.Rounded.Share, null) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Details") }, onClick = { menu = false; onDetails() },
+                        leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Remove from list") }, onClick = { menu = false; Downloads.cancel(j.key) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                    )
                 }
-                Text(line, fontSize = 12.sp, color = if (j.status == Status.FAILED) Danger else Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.width(6.dp))
-            ActionButton(j, {}, onPause, onResume, onOpen)
-            if (j.status != Status.SAVING) {
-                Spacer(Modifier.width(4.dp))
-                Box(
-                    Modifier.size(34.dp).clip(CircleShape).clickable { onCancel() },
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Close, "Remove", tint = Muted, modifier = Modifier.size(18.dp)) }
-            }
-        }
-        if (j.status == Status.DOWNLOADING || j.status == Status.PAUSED) {
-            Spacer(Modifier.height(10.dp))
-            if (j.size > 0) LinearProgressIndicator(
-                progress = { j.progress },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                color = Green, trackColor = Tint,
-            ) else LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                color = Green, trackColor = Tint,
-            )
-        }
-    }
+            } else ActionButton(j, {}, { Downloads.pause(j.key) }, { Downloads.resume(j.key) }, open)
+        },
+        supportingContent = { JobProgress(j) },
+        content = { Text(j.name, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+    )
 }
 
 @Composable
-fun Hero(s: Stats, conn: String, modifier: Modifier = Modifier) {
+fun ChatRow(index: Int, count: Int, c: ChatItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val (icon, label) = when (c.kind) {
+        ChatKind.CHANNEL -> Icons.Rounded.Campaign to "Channel"
+        ChatKind.GROUP -> Icons.Rounded.Groups to "Group"
+        ChatKind.USER -> Icons.Rounded.Person to "Chat"
+    }
+    Entry(
+        index, count, c.title.ifBlank { "Chat" }, modifier, supporting = label, onClick = onClick,
+        leading = { Thumb(c.mini, c.photoId, Look(icon, Lavender, Primary), 44.dp, CircleShape) },
+        trailing = { Chevron() },
+    )
+}
+
+// ------------------------------------------------------------------ Summary
+
+@Composable
+fun Hero(s: Stats, conn: String) {
     val (num, unit) = speedParts(s.speed)
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), color = GreenDark) {
-        Column(Modifier.padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("LIVE SPEED", color = Color.White.copy(alpha = .6f), fontSize = 12.sp, letterSpacing = 1.3.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.size(8.dp).clip(CircleShape).background(if (conn == "Connected") Lime else Amber))
-                Spacer(Modifier.width(6.dp))
-                Text(conn, color = Color.White.copy(alpha = .75f), fontSize = 12.sp)
-            }
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(if (s.speed == 0L) "0" else num, color = Color.White, fontSize = 52.sp, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.width(6.dp))
-                Text(if (s.speed == 0L) "MB/s" else unit, color = Lime, fontSize = 18.sp, modifier = Modifier.padding(bottom = 10.dp))
-            }
-            Spacer(Modifier.height(6.dp))
-            LinearProgressIndicator(
-                progress = { s.progress },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                color = Lime, trackColor = Color.White.copy(alpha = .15f),
+    SummaryCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Speed, null, tint = Primary)
+            Spacer(Modifier.width(8.dp))
+            Text("Live speed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Pill(
+                conn, when (conn) {
+                    "Connected" -> Icons.Rounded.CheckCircle
+                    "Waiting for network" -> Icons.Rounded.WifiOff
+                    else -> Icons.Rounded.Sync
+                }
             )
-            Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                HeroStat("ACTIVE", "${s.active}")
-                HeroStat("QUEUE", "${s.queued}")
-                HeroStat("LEFT", if (s.remaining > 0) fmtBytes(s.remaining) else "--")
-                HeroStat("ETA", fmtEta(s.eta))
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(if (s.speed == 0L) "0" else num, fontSize = 44.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (s.speed == 0L) "MB/s" else unit, fontSize = 18.sp, color = Primary,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 9.dp),
+            )
+        }
+        WavyBar(s.progress, s.speed > 0)
+        Spacer(Modifier.height(8.dp))
+        Row {
+            Text(
+                if (s.total > 0) "${fmtBytes(s.done)} of ${fmtBytes(s.total)}" else "Nothing in queue",
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f),
+            )
+            if (s.eta >= 0 && s.remaining > 0) Text("${fmtEta(s.eta)} left", color = Muted)
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("${s.active} active", Icons.Rounded.Downloading)
+            Pill("${s.queued} queued", Icons.Rounded.Schedule)
+            Pill("${s.saving} saving", Icons.Rounded.Save)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Details sheet
+
+@Composable
+private fun QuickAction(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        FilledTonalIconButton(
+            onClick = onClick, shapes = IconButtonDefaults.shapes(), modifier = Modifier.size(64.dp, 48.dp),
+            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Lavender, contentColor = Primary),
+        ) { Icon(icon, null) }
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun InfoRows(rows: List<Triple<ImageVector, String, String>>) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = CardBg) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            rows.forEachIndexed { i, (icon, label, value) ->
+                if (i > 0) HorizontalDivider(color = TrackBg)
+                Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, Modifier.size(20.dp), tint = Muted)
+                    Spacer(Modifier.width(12.dp))
+                    Text(label, color = Muted, modifier = Modifier.weight(1f))
+                    Text(value, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HeroStat(label: String, value: String) {
-    Column {
-        Text(label, color = Color.White.copy(alpha = .55f), fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold)
-        Text(value, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+fun JobSheet(key: String, onDismiss: () -> Unit) {
+    val jobs by Downloads.jobs.collectAsState()
+    val ctx = LocalContext.current
+    val j = jobs.firstOrNull { it.key == key }
+    if (j == null) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
     }
-}
-
-@Composable
-fun ChatRow(c: ChatItem, onClick: () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(22.dp), color = Color.White, border = BorderStroke(1.dp, Line),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable { onClick() },
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Bg,
     ) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(c.mini, when (c.kind) {
-                ChatKind.CHANNEL -> Icons.Rounded.Campaign
-                ChatKind.GROUP -> Icons.Rounded.Groups
-                ChatKind.USER -> Icons.Rounded.Person
-            }, 46.dp, round = true, fileId = c.photoId)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(c.title.ifBlank { "Chat" }, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ink)
-                Text(
-                    when (c.kind) { ChatKind.CHANNEL -> "Channel"; ChatKind.GROUP -> "Group"; ChatKind.USER -> "Chat" },
-                    fontSize = 12.sp, color = Muted,
-                )
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Thumb(j.mini, j.thumbId, lookOf(j.kind, j.name))
+                Spacer(Modifier.width(12.dp))
+                Text(j.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close") }
             }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                when (j.status) {
+                    Status.DOWNLOADING, Status.QUEUED -> QuickAction("Pause", Icons.Rounded.Pause) { Downloads.pause(j.key) }
+                    Status.PAUSED -> QuickAction("Resume", Icons.Rounded.PlayArrow) { Downloads.resume(j.key) }
+                    Status.FAILED -> QuickAction("Retry", Icons.Rounded.Refresh) { Downloads.resume(j.key) }
+                    Status.DONE -> {
+                        QuickAction("Open", Icons.AutoMirrored.Rounded.OpenInNew) { j.savedUri?.let { openSaved(ctx, it, j.mime) } }
+                        QuickAction("Share", Icons.Rounded.Share) { j.savedUri?.let { shareSaved(ctx, it, j.mime) } }
+                    }
+                    Status.SAVING -> {}
+                }
+                if (j.status != Status.SAVING) QuickAction("Remove", Icons.Rounded.Delete) { Downloads.cancel(j.key); onDismiss() }
+            }
+            SummaryCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${if (j.status == Status.DONE) 100 else (j.progress * 100).toInt()}%",
+                        fontSize = 40.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        j.status.name.lowercase(Locale.ROOT).replaceFirstChar { it.uppercase() },
+                        color = if (j.status == Status.FAILED) Danger else Primary, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                WavyBar(if (j.status == Status.DONE) 1f else j.progress, j.status == Status.DOWNLOADING)
+                Spacer(Modifier.height(8.dp))
+                Text(j.error ?: "${fmtBytes(if (j.status == Status.DONE) j.size else j.downloaded)} of ${fmtBytes(j.size)}", fontWeight = FontWeight.SemiBold)
+            }
+            InfoRows(
+                listOf(
+                    Triple(Icons.Rounded.Speed, "Download speed", fmtSpeed(j.speed)),
+                    Triple(Icons.Rounded.Schedule, "Time left", if (j.speed > 0) fmtEta((j.size - j.downloaded) / j.speed) else "--"),
+                    Triple(Icons.Rounded.SdStorage, "Size", fmtBytes(j.size)),
+                    Triple(Icons.Rounded.Category, "Type", j.kind.label),
+                    Triple(Icons.Rounded.Event, "Added", fmtDate((j.addedAt / 1000).toInt())),
+                )
+            )
         }
-    }
-}
-
-@Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.weight(1f))
-        trailing?.invoke()
-    }
-}
-
-@Composable
-fun Empty(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
-        Text(text, color = Muted, fontSize = 14.sp)
     }
 }

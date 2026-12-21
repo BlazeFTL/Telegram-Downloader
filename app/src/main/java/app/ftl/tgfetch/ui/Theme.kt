@@ -1,43 +1,51 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
 package app.ftl.tgfetch.ui
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-val Bg1 = Color(0xFFD5E6E9)
-val Bg2 = Color(0xFFF5F8F6)
-val Ink = Color(0xFF14231D)
-val Muted = Color(0xFF64766E)
-val Green = Color(0xFF1E4D3B)
-val GreenDark = Color(0xFF133628)
-val Lime = Color(0xFFCBEB6E)
-val LimeSoft = Color(0xFFE8F4C4)
-val Line = Color(0xFFE2E9E5)
-val Danger = Color(0xFFD9503F)
-val DangerSoft = Color(0xFFFBE4DF)
-val Amber = Color(0xFFF6E7B8)
-val Tint = Color(0xFFF0F5F2)
+val Primary = Color(0xFF5E35B1)
+val Bg = Color(0xFFF6F5F9)
+val CardBg = Color(0xFFFFFFFF)
+val Lavender = Color(0xFFEEE8FA)
+val Ink = Color(0xFF1C1B21)
+val Muted = Color(0xFF47454F)
+val TrackBg = Color(0xFFF0EFF7)
+val Danger = Color(0xFFB3261E)
+val DangerSoft = Color(0xFFFBE4E2)
 
 private val scheme = lightColorScheme(
-    primary = Green,
+    primary = Primary,
     onPrimary = Color.White,
-    primaryContainer = LimeSoft,
-    onPrimaryContainer = Green,
-    secondary = Lime,
-    onSecondary = Ink,
-    background = Bg2,
+    primaryContainer = Lavender,
+    onPrimaryContainer = Color(0xFF23104F),
+    secondary = Color(0xFF625B71),
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE6DEF8),
+    onSecondaryContainer = Color(0xFF3E2386),
+    background = Bg,
     onBackground = Ink,
-    surface = Color.White,
+    surface = Bg,
     onSurface = Ink,
-    surfaceVariant = Tint,
+    surfaceVariant = TrackBg,
     onSurfaceVariant = Muted,
-    outline = Line,
+    surfaceContainerLowest = CardBg,
+    surfaceContainerLow = CardBg,
+    surfaceContainer = Color(0xFFEFEDF5),
+    surfaceContainerHigh = Color(0xFFECEAF2),
+    surfaceContainerHighest = Color(0xFFE8E6EF),
+    outline = Color(0xFF6F6A83),
+    outlineVariant = Color(0xFFCBC7D6),
     error = Danger,
+    errorContainer = DangerSoft,
 )
 
 @Composable
 fun TgTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = scheme, typography = Typography(), content = content)
+    MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), content = content)
 }

@@ -1,49 +1,38 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.ftl.tgfetch.ui
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.widget.Toast
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import android.os.Environment
+import android.os.StatFs
+import android.provider.Settings as AndroidSettings
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -59,11 +48,11 @@ import app.ftl.tgfetch.Prefs
 import app.ftl.tgfetch.Saver
 import app.ftl.tgfetch.Shared
 import app.ftl.tgfetch.SortMode
-import app.ftl.tgfetch.Storage
-import app.ftl.tgfetch.fmtBytes
 import app.ftl.tgfetch.Status
+import app.ftl.tgfetch.Storage
 import app.ftl.tgfetch.Tg
 import app.ftl.tgfetch.extractLinks
+import app.ftl.tgfetch.fmtBytes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -80,13 +69,15 @@ sealed interface LinkRes {
 }
 
 private fun openAllFilesSettings(ctx: android.content.Context) {
-    val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+    val i = Intent(AndroidSettings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
     runCatching { ctx.startActivity(i) }
-        .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
+        .onFailure { runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) } }
 }
 
 @Composable
 fun MediaItemRow(
+    index: Int,
+    count: Int,
     m: Media,
     job: DlJob?,
     selected: Boolean = false,
@@ -96,6 +87,7 @@ fun MediaItemRow(
     val ctx = LocalContext.current
     val open: () -> Unit = { job?.let { j -> j.savedUri?.let { u -> openSaved(ctx, u, j.mime) } } }
     MediaRow(
+        index = index, count = count, modifier = Modifier.padding(bottom = ListItemDefaults.SegmentedGap),
         m = m, job = job, selected = selected, selectMode = selectMode,
         onClick = {
             when {
@@ -116,7 +108,7 @@ fun MediaItemRow(
 // ------------------------------------------------------------------ Home
 
 @Composable
-fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit) {
+fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit, goSettings: () -> Unit) {
     val me by Tg.me.collectAsState()
     val stats by Downloads.stats.collectAsState()
     val jobs by Downloads.jobs.collectAsState()
@@ -127,9 +119,9 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val clip = LocalClipboardManager.current
-    val ctx = LocalContext.current
     val byKey = remember(jobs) { jobs.associateBy { it.key } }
     val recent = remember(jobs) { jobs.filter { it.status == Status.DONE }.take(3) }
+    var details by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(shared) {
         shared?.let { input = it; Shared.text.value = null }
@@ -164,102 +156,85 @@ fun HomeScreen(goBrowse: (Int) -> Unit, goDownloads: () -> Unit) {
         else -> "Good evening"
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            val shownName = me?.firstName?.ifBlank { null } ?: "Welcome"
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(greeting, color = Muted, fontSize = 14.sp)
-                    Text(shownName, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(12.dp))
-                Avatar(me?.profilePhoto?.small?.id ?: 0, shownName, 52.dp)
-            }
+    val shownName = me?.firstName?.ifBlank { null } ?: "Welcome"
+
+    Column(Modifier.fillMaxSize()) {
+        AppBar("TG Downloader", subtitle = "$greeting, $shownName") {
+            IconButton(onClick = goSettings) { Avatar(me?.profilePhoto?.small?.id ?: 0, shownName, 36.dp) }
         }
-        item { Hero(stats, conn) }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text("Download from link", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Text("Paste one or more t.me message links", fontSize = 13.sp, color = Muted)
-                Spacer(Modifier.height(12.dp))
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            item { Hero(stats, conn) }
+            item { SectionHeader("Download from link") }
+            item {
                 OutlinedTextField(
                     value = input, onValueChange = { input = it },
+                    label = { Text("Message links") },
                     placeholder = { Text("https://t.me/channel/123") },
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
                     colors = fieldColors(), maxLines = 3,
+                    leadingIcon = { Icon(Icons.Rounded.Link, null) },
                     trailingIcon = {
                         IconButton(onClick = { clip.getText()?.text?.let { input = it } }) {
-                            Icon(Icons.Rounded.ContentPaste, "Paste", tint = Green)
+                            Icon(Icons.Rounded.ContentPaste, "Paste", tint = Primary)
                         }
                     },
                 )
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { resolve() }, enabled = !busy && input.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth().height(50.dp), shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Green),
-                ) { Text(if (busy) "Looking up…" else "Find file", fontWeight = FontWeight.SemiBold) }
-            }
-        }
-        val oks = results.filterIsInstance<LinkRes.Ok>()
-        if (oks.size > 1) {
-            item {
-                Button(
-                    onClick = { Downloads.enqueueAll(oks.map { it.m }) },
-                    modifier = Modifier.fillMaxWidth().height(48.dp), shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink),
-                ) { Text("Download all ${oks.size} files", fontWeight = FontWeight.SemiBold) }
-            }
-        }
-        items(results) { r ->
-            when (r) {
-                is LinkRes.Ok -> MediaItemRow(r.m, byKey[r.m.key])
-                is LinkRes.Err -> Panel(Modifier.fillMaxWidth(), color = DangerSoft, pad = 14.dp) {
-                    Text(r.msg, color = Danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(r.url, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                QuickTile("Saved Messages", Icons.Rounded.Bookmark, Modifier.weight(1f)) { goBrowse(0) }
-                QuickTile("Chats & Channels", Icons.Rounded.Campaign, Modifier.weight(1f)) { goBrowse(1) }
-            }
-        }
-        if (recent.isNotEmpty()) {
-            item {
-                SectionTitle("Recent downloads") {
-                    TextButton(onClick = goDownloads) { Text("See all", color = Green) }
-                }
-            }
-            items(recent, key = { it.key }) { j ->
-                JobRow(
-                    j, { Downloads.pause(j.key) }, { Downloads.resume(j.key) },
-                    { j.savedUri?.let { openSaved(ctx, it, j.mime) } }, { Downloads.cancel(j.key) },
+                Spacer(Modifier.height(10.dp))
+                BigButton(
+                    if (busy) "Looking up…" else "Find file", Icons.Rounded.Search, { resolve() },
+                    enabled = input.isNotBlank(), busy = busy,
                 )
+                Spacer(Modifier.height(10.dp))
+            }
+            val oks = results.filterIsInstance<LinkRes.Ok>()
+            if (oks.size > 1) {
+                item {
+                    BigButton("Download all ${oks.size} files", Icons.Rounded.Download, { Downloads.enqueueAll(oks.map { it.m }) })
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+            itemsIndexed(results) { i, r ->
+                when (r) {
+                    is LinkRes.Ok -> MediaItemRow(i, results.size, r.m, byKey[r.m.key])
+                    is LinkRes.Err -> Entry(
+                        i, results.size, r.msg, Modifier.padding(bottom = ListItemDefaults.SegmentedGap),
+                        supporting = r.url, leading = { Icon(Icons.Rounded.ErrorOutline, null, tint = Danger) },
+                    )
+                }
+            }
+            item { SectionHeader("Browse") }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                    Entry(
+                        0, 2, "Saved Messages", icon = Icons.Rounded.Bookmark, supporting = "Files you saved",
+                        onClick = { goBrowse(0) }, trailing = { Chevron() },
+                    )
+                    Entry(
+                        1, 2, "Chats & channels", icon = Icons.Rounded.Forum, supporting = "Browse and search media",
+                        onClick = { goBrowse(1) }, trailing = { Chevron() },
+                    )
+                }
+            }
+            if (recent.isNotEmpty()) {
+                item {
+                    SectionHeader("Recent downloads") {
+                        TextButton(onClick = goDownloads) {
+                            Text("See all")
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp))
+                        }
+                    }
+                }
+                itemsIndexed(recent, key = { _, j -> j.key }) { i, j ->
+                    JobRow(i, recent.size, j, Modifier.padding(bottom = ListItemDefaults.SegmentedGap)) { details = j.key }
+                }
             }
         }
     }
-}
-
-@Composable
-private fun QuickTile(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Surface(
-        modifier = modifier.clip(RoundedCornerShape(24.dp)).clickable { onClick() },
-        shape = RoundedCornerShape(24.dp), color = Color.White, border = BorderStroke(1.dp, Line),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(LimeSoft), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Green)
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Ink)
-        }
-    }
+    details?.let { key -> JobSheet(key) { details = null } }
 }
 
 // ------------------------------------------------------------------ Browse
@@ -268,18 +243,36 @@ private fun QuickTile(label: String, icon: androidx.compose.ui.graphics.vector.I
 fun BrowseScreen(mode: Int, setMode: (Int) -> Unit, open: ChatItem?, setOpen: (ChatItem?) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         if (open != null) {
-            Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { setOpen(null) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                Text(open.title.ifBlank { "Chat" }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            AppBar(open.title.ifBlank { "Chat" }, onBack = { setOpen(null) })
             MediaBrowser(open.id, Modifier.weight(1f))
         } else {
-            Text("Browse", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 12.dp))
-            Pills(listOf("Saved Messages", "Chats & Channels"), mode, setMode, Modifier.padding(horizontal = 16.dp))
+            AppBar("Browse")
+            PrimaryTabRow(selectedTabIndex = mode, containerColor = Bg) {
+                LeadingIconTab(
+                    selected = mode == 0, onClick = { setMode(0) },
+                    text = { Text("Saved", maxLines = 1) }, icon = { Icon(Icons.Rounded.Bookmark, null) },
+                )
+                LeadingIconTab(
+                    selected = mode == 1, onClick = { setMode(1) },
+                    text = { Text("Chats", maxLines = 1) }, icon = { Icon(Icons.Rounded.Forum, null) },
+                )
+            }
             Spacer(Modifier.height(12.dp))
             if (mode == 0) SavedBrowser(Modifier.weight(1f)) else ChatList(setOpen, Modifier.weight(1f))
         }
     }
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, placeholder = { Text(hint, maxLines = 1) }, singleLine = true,
+        leadingIcon = { Icon(Icons.Rounded.Search, null) },
+        trailingIcon = if (value.isEmpty()) null else {
+            { IconButton(onClick = { onChange("") }) { Icon(Icons.Rounded.Close, "Clear") } }
+        },
+        modifier = modifier, shape = RoundedCornerShape(16.dp), colors = fieldColors(),
+    )
 }
 
 @Composable
@@ -292,7 +285,7 @@ private fun SavedBrowser(modifier: Modifier) {
     val cid = id
     if (cid != null) MediaBrowser(cid, modifier)
     else Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        if (err != null) Text(err ?: "", color = Danger) else CircularProgressIndicator(color = Green)
+        if (err != null) Text(err ?: "", color = Danger) else LoadingIndicator(Modifier.size(56.dp))
     }
 }
 
@@ -359,101 +352,119 @@ fun MediaBrowser(chatId: Long, modifier: Modifier = Modifier) {
         if (sort != SortMode.NEWEST && state.loadedKey != null && !state.end && state.items.size < 1500) state.loadMore()
     }
 
+    var pulled by remember(chatId) { mutableStateOf(false) }
+    val pull = rememberPullToRefreshState()
+
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = state.query, onValueChange = { state.query = it },
-                placeholder = { Text("Search in this chat") }, singleLine = true,
-                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Muted) },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(50), colors = fieldColors(),
-            )
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            SearchField(state.query, { state.query = it }, "Search this chat", Modifier.weight(1f))
             IconButton(onClick = { scope.launch { syncNow() } }) {
-                if (syncing) CircularProgressIndicator(Modifier.size(22.dp), color = Green, strokeWidth = 2.5.dp)
-                else Icon(Icons.Rounded.Refresh, "Sync", tint = Green)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Filter.values().forEach { f ->
-                    FilterChip(
-                        selected = state.filter == f, onClick = { state.filter = f }, label = { Text(f.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.White, selectedContainerColor = Green,
-                            selectedLabelColor = Color.White, labelColor = Ink,
-                        ),
-                    )
-                }
+                if (syncing) LoadingIndicator(Modifier.size(32.dp))
+                else Icon(Icons.Rounded.Refresh, "Sync")
             }
             Box {
-                IconButton(onClick = { sortMenu = true }) {
-                    Icon(Icons.AutoMirrored.Rounded.Sort, "Sort by", tint = Green)
-                }
-                DropdownMenu(
-                    expanded = sortMenu, onDismissRequest = { sortMenu = false },
-                    modifier = Modifier.background(Color.White),
-                ) {
+                IconButton(onClick = { sortMenu = true }) { Icon(Icons.AutoMirrored.Rounded.Sort, "Sort by") }
+                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                     SortMode.values().forEach { m ->
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    m.label, color = if (m == sort) Green else Ink,
+                                    m.label, color = if (m == sort) Primary else Ink,
                                     fontWeight = if (m == sort) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                             },
                             onClick = { BrowseStore.sort = m; sortMenu = false },
+                            leadingIcon = {
+                                Icon(
+                                    when (m) {
+                                        SortMode.NEWEST -> Icons.Rounded.Schedule
+                                        SortMode.OLDEST -> Icons.Rounded.History
+                                        SortMode.NAME_AZ, SortMode.NAME_ZA -> Icons.Rounded.SortByAlpha
+                                        SortMode.SIZE_DESC -> Icons.Rounded.ArrowDownward
+                                        SortMode.SIZE_ASC -> Icons.Rounded.ArrowUpward
+                                    }, null,
+                                )
+                            },
                             trailingIcon = if (m == sort) {
-                                { Icon(Icons.Rounded.Check, null, tint = Green) }
+                                { Icon(Icons.Rounded.Check, null, tint = Primary) }
                             } else null,
                         )
                     }
                 }
             }
-            Spacer(Modifier.width(8.dp))
         }
-        Box(Modifier.weight(1f)) {
+        Segments(
+            Filter.values().map { f ->
+                f.label to when (f) {
+                    Filter.DOCS -> Icons.Rounded.Description
+                    Filter.VIDEO -> Icons.Rounded.Movie
+                    Filter.AUDIO -> Icons.Rounded.Headphones
+                    Filter.PHOTO -> Icons.Rounded.Image
+                }
+            },
+            state.filter.ordinal,
+            { state.filter = Filter.values()[it] },
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        PullToRefreshBox(
+            isRefreshing = pulled,
+            onRefresh = {
+                pulled = true
+                scope.launch { try { syncNow() } finally { pulled = false } }
+            },
+            state = pull,
+            modifier = Modifier.weight(1f),
+            indicator = {
+                PullToRefreshDefaults.LoadingIndicator(state = pull, isRefreshing = pulled, modifier = Modifier.align(Alignment.TopCenter))
+            },
+        ) {
             LazyColumn(
                 Modifier.fillMaxSize(), state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (selectMode) 96.dp else 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(shown, key = { it.key }) { m ->
+                itemsIndexed(shown, key = { _, m -> m.key }) { i, m ->
                     MediaItemRow(
-                        m, byKey[m.key], selected = m.key in selected, selectMode = selectMode,
+                        i, shown.size, m, byKey[m.key], selected = m.key in selected, selectMode = selectMode,
                         onToggleSelect = { selected = if (m.key in selected) selected - m.key else selected + m.key },
                     )
                 }
                 item {
                     when {
                         state.loading -> Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Green, modifier = Modifier.size(26.dp), strokeWidth = 3.dp)
+                            LoadingIndicator(Modifier.size(56.dp))
                         }
                         state.error != null -> Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(state.error ?: "", color = Danger, fontSize = 13.sp)
-                            TextButton(onClick = { state.retry() }) { Text("Retry", color = Green) }
+                            TextButton(onClick = { state.retry() }) {
+                                Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Retry")
+                            }
                         }
-                        state.items.isEmpty() && state.loadedKey != null -> Empty("Nothing found here")
+                        state.items.isEmpty() && state.loadedKey != null -> EmptyState(Icons.Rounded.SearchOff, "Nothing found here")
                     }
                 }
             }
             if (selectMode) {
                 Surface(
-                    Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth(),
-                    shape = RoundedCornerShape(30.dp), color = GreenDark,
+                    Modifier.align(Alignment.BottomCenter).padding(12.dp).fillMaxWidth(),
+                    shape = RoundedCornerShape(36.dp), color = CardBg, shadowElevation = 8.dp,
                 ) {
-                    Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${selected.size} selected", color = Color.White, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { selected = emptySet() }) { Text("Clear", color = Color.White.copy(alpha = .7f)) }
+                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { selected = emptySet() }) { Icon(Icons.Rounded.Close, "Clear") }
+                        Text("${selected.size} selected", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { selected = shown.map { it.key }.toSet() }) { Icon(Icons.Rounded.SelectAll, "Select all") }
                         Button(
                             onClick = {
                                 state.items.filter { it.key in selected && byKey[it.key] == null }.forEach { Downloads.enqueue(it) }
                                 selected = emptySet()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Lime, contentColor = Ink),
-                        ) { Text("Download", fontWeight = FontWeight.SemiBold) }
+                            shapes = ButtonDefaults.shapes(),
+                        ) {
+                            Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Download")
+                        }
                     }
                 }
             }
@@ -497,120 +508,116 @@ private fun ChatList(onOpen: (ChatItem) -> Unit, modifier: Modifier) {
     }
 
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = q, onValueChange = { q = it }, placeholder = { Text("Search chats or public channels") },
-                singleLine = true, leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Muted) },
-                modifier = Modifier.weight(1f), shape = RoundedCornerShape(50), colors = fieldColors(),
-            )
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            SearchField(q, { q = it }, "Search chats or channels", Modifier.weight(1f))
             IconButton(onClick = { scope.launch { runCatching { Tg.refreshChats() } } }) {
-                Icon(Icons.Rounded.Refresh, "Refresh", tint = Green)
+                Icon(Icons.Rounded.Refresh, "Refresh")
             }
         }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            listOf("All", "Channels", "Groups", "Chats").forEachIndexed { i, label ->
-                FilterChip(
-                    selected = kind == i, onClick = { kind = i }, label = { Text(label) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color.White, selectedContainerColor = Green,
-                        selectedLabelColor = Color.White, labelColor = Ink,
-                    ),
-                )
-            }
-        }
+        Segments(
+            listOf(
+                "All" to Icons.Rounded.Apps,
+                "Channels" to Icons.Rounded.Campaign,
+                "Groups" to Icons.Rounded.Groups,
+                "Chats" to Icons.Rounded.Person,
+            ),
+            kind, { kind = it }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(filtered, key = { it.id }) { c -> ChatRow(c) { onOpen(c) } }
-            if (remote.isNotEmpty()) {
-                item { SectionTitle("Public results", Modifier.padding(top = 8.dp)) }
-                items(remote, key = { "r${it.id}" }) { c -> ChatRow(c) { onOpen(c) } }
+            itemsIndexed(filtered, key = { _, c -> c.id }) { i, c ->
+                ChatRow(i, filtered.size, c, Modifier.padding(bottom = ListItemDefaults.SegmentedGap)) { onOpen(c) }
             }
-            if (chats.isEmpty()) item { Empty("No chats loaded yet") }
+            if (remote.isNotEmpty()) {
+                item { SectionHeader("Public results") }
+                itemsIndexed(remote, key = { _, c -> "r${c.id}" }) { i, c ->
+                    ChatRow(i, remote.size, c, Modifier.padding(bottom = ListItemDefaults.SegmentedGap)) { onOpen(c) }
+                }
+            }
+            if (chats.isEmpty()) item { EmptyState(Icons.Rounded.Forum, "No chats loaded yet") }
         }
     }
 }
 
 // ------------------------------------------------------------------ Downloads
 
+private fun LazyListScope.jobSection(title: String, list: List<DlJob>, onDetails: (String) -> Unit) {
+    if (list.isEmpty()) return
+    item(key = title) { SectionHeader("$title (${list.size})") }
+    itemsIndexed(list, key = { _, j -> j.key }) { i, j ->
+        JobRow(i, list.size, j, Modifier.padding(bottom = ListItemDefaults.SegmentedGap)) { onDetails(j.key) }
+    }
+}
+
 @Composable
 fun DownloadsScreen() {
     val jobs by Downloads.jobs.collectAsState()
     val stats by Downloads.stats.collectAsState()
     val conn by Tg.connection.collectAsState()
-    val ctx = LocalContext.current
-    val active = remember(jobs) { jobs.filter { it.status != Status.DONE } }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var details by remember { mutableStateOf<String?>(null) }
+    val active = remember(jobs) { jobs.filter { it.status != Status.DONE && it.status != Status.FAILED } }
     val done = remember(jobs) { jobs.filter { it.status == Status.DONE } }
+    val failed = remember(jobs) { jobs.filter { it.status == Status.FAILED } }
+    val tabs = listOf(
+        "All" to Icons.AutoMirrored.Rounded.List,
+        "Active" to Icons.Rounded.Downloading,
+        "Finished" to Icons.Rounded.TaskAlt,
+        "Errors" to Icons.Rounded.ErrorOutline,
+    )
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item { Text("Downloads", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(horizontal = 4.dp)) }
-        item { Hero(stats, conn) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = { Downloads.pauseAll() }, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Pause all", color = Green) }
-                OutlinedButton(onClick = { Downloads.resumeAll() }, shape = CircleShape, modifier = Modifier.weight(1f)) { Text("Resume all", color = Green) }
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Downloads") {
+            IconButton(onClick = { Downloads.pauseAll() }) { Icon(Icons.Rounded.PauseCircle, "Pause all") }
+            IconButton(onClick = { Downloads.resumeAll() }) { Icon(Icons.Rounded.PlayCircle, "Resume all") }
+            IconButton(onClick = { Downloads.clearFinished() }, enabled = done.isNotEmpty()) {
+                Icon(Icons.Rounded.DeleteSweep, "Clear finished")
             }
         }
-        item { SectionTitle("In progress (${active.size})") }
-        if (active.isEmpty()) item { Empty("Nothing downloading") }
-        items(active, key = { it.key }) { j ->
-            JobRow(
-                j, { Downloads.pause(j.key) }, { Downloads.resume(j.key) },
-                { j.savedUri?.let { openSaved(ctx, it, j.mime) } }, { Downloads.cancel(j.key) },
-            )
-        }
-        item {
-            SectionTitle("Completed (${done.size})") {
-                if (done.isNotEmpty()) TextButton(onClick = { Downloads.clearFinished() }) { Text("Clear list", color = Green) }
+        PrimaryScrollableTabRow(selectedTabIndex = tab, containerColor = Bg, edgePadding = 4.dp) {
+            tabs.forEachIndexed { i, (label, icon) ->
+                LeadingIconTab(selected = tab == i, onClick = { tab = i }, text = { Text(label) }, icon = { Icon(icon, null) })
             }
         }
-        items(done, key = { it.key }) { j ->
-            JobRow(
-                j, { }, { }, { j.savedUri?.let { openSaved(ctx, it, j.mime) } }, { Downloads.cancel(j.key) },
-            )
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        ) {
+            if (tab < 2) item(key = "hero") { Hero(stats, conn) }
+            if (tab == 0 || tab == 1) jobSection("In progress", active) { details = it }
+            if (tab == 0 || tab == 3) jobSection("Failed", failed) { details = it }
+            if (tab == 0 || tab == 2) jobSection("Finished", done) { details = it }
+            val shownCount = when (tab) {
+                0 -> jobs.size
+                1 -> active.size
+                2 -> done.size
+                else -> failed.size
+            }
+            if (shownCount == 0) item(key = "empty") {
+                EmptyState(if (tab == 3) Icons.Rounded.TaskAlt else Icons.Rounded.CloudDownload, if (tab == 3) "No errors" else "Nothing here yet")
+            }
         }
     }
+    details?.let { key -> JobSheet(key) { details = null } }
 }
 
 // ------------------------------------------------------------------ Settings
 
 @Composable
-private fun SwitchRow(title: String, desc: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-            Text(desc, fontSize = 13.sp, color = Muted)
-        }
-        Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = checked, onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White, checkedTrackColor = Green,
-                uncheckedThumbColor = Color.White, uncheckedTrackColor = Line, uncheckedBorderColor = Line,
-            ),
-        )
-    }
+private fun CheckSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+    Switch(
+        checked = checked, onCheckedChange = onChange,
+        thumbContent = if (checked) {
+            { Icon(Icons.Rounded.Check, null, Modifier.size(SwitchDefaults.IconSize)) }
+        } else null,
+    )
 }
 
 @Composable
-private fun SizeRow(label: String, note: String?, bytes: Long?) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(label, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = Ink)
-            if (note != null) Text(note, fontSize = 12.sp, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(bytes?.let { fmtBytes(it) } ?: "Calculating…", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Green)
-    }
+private fun Group(content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap), content = content)
 }
 
 @Composable
@@ -675,228 +682,176 @@ fun SettingsScreen() {
 
     val userName = listOfNotNull(me?.firstName, me?.lastName).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Telegram user" }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item { Text("Settings", fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.padding(horizontal = 4.dp)) }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text("Account", fontSize = 13.sp, color = Muted, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(me?.profilePhoto?.small?.id ?: 0, userName, 64.dp)
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(userName, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!me?.phoneNumber.isNullOrBlank()) Text("+${me?.phoneNumber}", color = Muted, fontSize = 14.sp)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                OutlinedButton(
-                    onClick = { confirm = true }, shape = CircleShape,
-                    border = BorderStroke(1.dp, Danger),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Logout, null, tint = Danger, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Log out", color = Danger)
-                }
-            }
+    val disk = remember(tick, folderSize) {
+        runCatching { StatFs(Environment.getExternalStorageDirectory().path).let { it.availableBytes to it.totalBytes } }
+            .getOrDefault(0L to 0L)
+    }
+    fun sizeText(b: Long?) = b?.let { fmtBytes(it) } ?: "Calculating…"
+    fun clean(action: suspend () -> String) {
+        if (cleaning) return
+        cleaning = true
+        scope.launch {
+            Toast.makeText(ctx, action(), Toast.LENGTH_LONG).show()
+            cleaning = false
+            tick++
         }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                SwitchRow(
-                    "Auto sync",
-                    "Show new files from Saved Messages and chats as they arrive, and refresh chats in the background. Use the refresh button in Browse to sync by hand.",
-                    autoSync,
-                ) { autoSync = it; Prefs.autoSync = it }
-            }
-        }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text("Parallel downloads", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Text("How many files download at once. Each file already uses several connections inside TDLib.", fontSize = 13.sp, color = Muted)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (1..6).forEach { n ->
-                        FilterChip(
-                            selected = parallel == n,
-                            onClick = { parallel = n; Downloads.setMaxParallel(n) },
-                            label = { Text("$n") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = Color.White, selectedContainerColor = Green,
-                                selectedLabelColor = Color.White, labelColor = Ink,
-                            ),
-                        )
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        AppBar("Settings")
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            item {
+                SummaryCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(me?.profilePhoto?.small?.id ?: 0, userName, 56.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(userName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            if (!me?.phoneNumber.isNullOrBlank()) Text("+${me?.phoneNumber}", color = Muted)
+                        }
+                        IconButton(onClick = { confirm = true }) { Icon(Icons.AutoMirrored.Rounded.Logout, "Log out", tint = Danger) }
                     }
                 }
             }
-        }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text("Save location", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Text(dlPath, color = Green, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    if (allFiles) "All-files access is on: finished files are moved instantly, no copy."
-                    else "Without all-files access, finished files are copied to Downloads (slow for multi-GB files). Turn it on for instant save and custom folders.",
-                    fontSize = 13.sp, color = Muted,
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = { picker.launch(null) },
-                        shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = Green),
-                    ) { Text("Change folder") }
-                    if (!dlIsDefault) OutlinedButton(
+            item { SectionHeader("Downloads") }
+            item {
+                Group {
+                    val rows = 4 + if (dlIsDefault) 0 else 1
+                    Entry(
+                        0, rows, "Auto sync", icon = Icons.Rounded.Sync, supporting = "Show new files as they arrive",
+                        trailing = { CheckSwitch(autoSync) { autoSync = it; Prefs.autoSync = it } },
+                    )
+                    Entry(
+                        1, rows, "Parallel downloads", icon = Icons.Rounded.Layers, supporting = "Files downloading at once",
+                        below = {
+                            Segments(
+                                (1..6).map { "$it" to null }, parallel - 1,
+                                { parallel = it + 1; Downloads.setMaxParallel(it + 1) },
+                                Modifier.padding(top = 8.dp), fill = true,
+                            )
+                        },
+                    )
+                    Entry(
+                        2, rows, "Save location", icon = Icons.Rounded.Folder, supporting = dlPath,
+                        onClick = { picker.launch(null) }, trailing = { Chevron() },
+                    )
+                    if (!dlIsDefault) Entry(
+                        3, rows, "Reset save location", icon = Icons.Rounded.Restore,
                         onClick = {
                             Prefs.downloadDir = ""
                             dlPath = Saver.displayPath()
                             dlIsDefault = true
                         },
-                        shape = CircleShape, border = BorderStroke(1.dp, Green),
-                    ) { Text("Reset", color = Green) }
-                }
-                if (!allFiles) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
+                    )
+                    Entry(
+                        rows - 1, rows, "All-files access", icon = Icons.Rounded.FolderOpen,
+                        supporting = if (allFiles) "On: instant save, no copy" else "Off: large files are copied after download",
                         onClick = { openAllFilesSettings(ctx) },
-                        shape = CircleShape, border = BorderStroke(1.dp, Green),
-                    ) { Text("Allow all-files access", color = Green) }
+                        trailing = { if (allFiles) Icon(Icons.Rounded.CheckCircle, "On", tint = Primary) else Chevron() },
+                    )
                 }
             }
-        }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text("Keep running in background", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Text(
-                    if (batteryOk) "Battery optimization is off for this app, so Android will not stop your downloads in the background."
-                    else "Android can stop downloads when the screen is off. Turn battery optimization off for this app to prevent it.",
-                    fontSize = 13.sp, color = Muted,
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!batteryOk) Button(
+            item { SectionHeader("Background") }
+            item {
+                Group {
+                    Entry(
+                        0, 2, "Battery optimization", icon = Icons.Rounded.BatteryChargingFull,
+                        supporting = if (batteryOk) "Off: downloads keep running" else "Tap to turn off so downloads are not stopped",
                         onClick = {
-                            val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
+                            val i = if (batteryOk) Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            else Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
                             runCatching { ctx.startActivity(i) }
-                                .onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+                                .onFailure { runCatching { ctx.startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
                         },
-                        shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = Green),
-                    ) { Text("Turn off optimization") }
-                    OutlinedButton(
+                        trailing = { if (batteryOk) Icon(Icons.Rounded.CheckCircle, "Off", tint = Primary) else Chevron() },
+                    )
+                    Entry(
+                        1, 2, "App settings", icon = Icons.Rounded.Tune, supporting = "Some phones also need autostart allowed",
                         onClick = {
                             runCatching {
-                                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                                ctx.startActivity(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
                             }
                         },
-                        shape = CircleShape, border = BorderStroke(1.dp, Green),
-                    ) { Text("App settings", color = Green) }
+                        trailing = { Chevron() },
+                    )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "On some phones (Xiaomi, Oppo, Vivo, Samsung) also allow autostart or set battery to \"No restrictions\" in App settings.",
-                    fontSize = 12.sp, color = Muted,
-                )
             }
-        }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text("Storage", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Spacer(Modifier.height(4.dp))
-                SizeRow("Cache", "Thumbnails, profile pictures, cached media", cacheSize)
-                SizeRow("Temporary files", "Partial downloads and scratch data", tempSize)
-                SizeRow("Download folder", dlPath, folderSize)
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(
-                        enabled = !cleaning,
-                        onClick = {
-                            cleaning = true
-                            scope.launch {
-                                val msg = Storage.cleanCache()
-                                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                                cleaning = false
-                                tick++
+            item { SectionHeader("Storage") }
+            item {
+                SummaryCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.SdStorage, null, tint = Primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text("Internal storage", fontWeight = FontWeight.SemiBold)
+                            Text("${fmtBytes(disk.first)} available", color = Muted)
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    WavyBar(if (disk.second > 0) 1f - disk.first.toFloat() / disk.second else 0f, false)
+                }
+                Spacer(Modifier.height(8.dp))
+                Group {
+                    Entry(
+                        0, 3, "Cache", icon = Icons.Rounded.Cached, supporting = sizeText(cacheSize),
+                        trailing = {
+                            FilledTonalIconButton(onClick = { clean { Storage.cleanCache() } }, enabled = !cleaning) {
+                                Icon(Icons.Rounded.CleaningServices, "Clean cache")
                             }
                         },
-                        shape = CircleShape, border = BorderStroke(1.dp, Green),
-                    ) { Text("Clean cache", color = Green) }
-                    OutlinedButton(
-                        enabled = !cleaning,
-                        onClick = {
-                            cleaning = true
-                            scope.launch {
-                                val msg = Storage.cleanTemp()
-                                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                                cleaning = false
-                                tick++
+                    )
+                    Entry(
+                        1, 3, "Temporary files", icon = Icons.Rounded.AutoDelete, supporting = sizeText(tempSize),
+                        trailing = {
+                            FilledTonalIconButton(onClick = { clean { Storage.cleanTemp() } }, enabled = !cleaning) {
+                                Icon(Icons.Rounded.CleaningServices, "Clean temporary files")
                             }
                         },
-                        shape = CircleShape, border = BorderStroke(1.dp, Green),
-                    ) { Text("Clean temp files", color = Green) }
+                    )
+                    Entry(2, 3, "Download folder", icon = Icons.Rounded.Download, supporting = sizeText(folderSize))
                 }
             }
-        }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("UI scale", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink, modifier = Modifier.weight(1f))
-                    Text("${(scale * 100).roundToInt()}%", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Green)
-                }
-                Text("Make everything smaller or larger. Applied when you let go of the slider.", fontSize = 13.sp, color = Muted)
-                Slider(
-                    value = scale, onValueChange = { scale = it },
-                    valueRange = 0.7f..1.3f, steps = 11,
-                    onValueChangeFinished = { Prefs.setUiScale(scale) },
-                    colors = SliderDefaults.colors(thumbColor = Green, activeTrackColor = Green, inactiveTrackColor = Line),
-                )
-                if ((scale * 100).roundToInt() != 100) OutlinedButton(
-                    onClick = { scale = 1f; Prefs.setUiScale(1f) },
-                    shape = CircleShape, border = BorderStroke(1.dp, Green),
-                ) { Text("Reset to 100%", color = Green) }
-            }
-        }
-        item {
-            Panel(Modifier.fillMaxWidth()) {
-                Text("API keys (optional)", fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = Ink)
-                Text(
-                    when {
-                        customOn -> "Using your custom keys."
-                        Tg.hasBuiltInKeys -> "Using the keys built into this app."
-                        else -> "No keys set."
+            item { SectionHeader("Appearance") }
+            item {
+                Entry(
+                    0, 1, "UI scale  ${(scale * 100).roundToInt()}%", icon = Icons.Rounded.ZoomIn,
+                    trailing = {
+                        if ((scale * 100).roundToInt() != 100) IconButton(onClick = { scale = 1f; Prefs.setUiScale(1f) }) {
+                            Icon(Icons.Rounded.Restore, "Reset to 100%")
+                        }
                     },
-                    fontSize = 13.sp, color = Muted,
-                )
-                if (keysSaved) {
-                    Spacer(Modifier.height(4.dp))
-                    Text("Saved. Log out and sign in again to apply.", fontSize = 13.sp, color = Green, fontWeight = FontWeight.Medium)
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { keysDialog = true }, shape = CircleShape,
-                    border = BorderStroke(1.dp, Green),
-                ) { Text(if (customOn) "Edit custom keys" else "Use custom keys", color = Green) }
-            }
-        }
-        item {
-            Panel(Modifier.fillMaxWidth(), color = LimeSoft) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lock, null, tint = Green)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Private by design", fontWeight = FontWeight.SemiBold, color = Green)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "No ads, no analytics, no servers of ours. This app only talks to Telegram through TDLib built from the official source. " +
-                        "Your session lives in this app's private storage.",
-                    fontSize = 13.sp, color = Ink,
+                    below = {
+                        Slider(
+                            value = scale, onValueChange = { scale = it },
+                            valueRange = 0.7f..1.3f, steps = 11,
+                            onValueChangeFinished = { Prefs.setUiScale(scale) },
+                        )
+                    },
                 )
             }
-        }
-        item {
-            Text("TG Downloader ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp))
+            item { SectionHeader("About") }
+            item {
+                Group {
+                    Entry(
+                        0, 3, "API keys", icon = Icons.Rounded.Key,
+                        supporting = when {
+                            keysSaved -> "Saved. Log out and sign in again to apply."
+                            customOn -> "Using your custom keys"
+                            Tg.hasBuiltInKeys -> "Using built-in keys"
+                            else -> "No keys set"
+                        },
+                        onClick = { keysDialog = true }, trailing = { Chevron() },
+                    )
+                    Entry(
+                        1, 3, "Private by design", icon = Icons.Rounded.Lock,
+                        supporting = "No ads, analytics or own servers. Talks only to Telegram via TDLib.",
+                    )
+                    Entry(2, 3, "Version", icon = Icons.Rounded.Info, supporting = "TG Downloader ${BuildConfig.VERSION_NAME}")
+                }
+            }
         }
     }
 
@@ -906,7 +861,7 @@ fun SettingsScreen() {
         val ok = (kid.toIntOrNull() ?: 0) != 0 && khash.length >= 16
         AlertDialog(
             onDismissRequest = { keysDialog = false },
-            containerColor = Color.White,
+            icon = { Icon(Icons.Rounded.Key, null) },
             title = { Text("Custom API keys") },
             text = {
                 Column {
@@ -914,13 +869,13 @@ fun SettingsScreen() {
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = kid, onValueChange = { kid = it.filter(Char::isDigit) }, label = { Text("api_id") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = fieldColors(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = khash, onValueChange = { khash = it.trim() }, label = { Text("api_hash") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), colors = fieldColors(),
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = fieldColors(),
                     )
                 }
             },
@@ -928,7 +883,7 @@ fun SettingsScreen() {
                 TextButton(enabled = ok, onClick = {
                     Tg.setCustomKeys(kid.toIntOrNull() ?: 0, khash)
                     customOn = true; keysSaved = true; keysDialog = false
-                }) { Text("Save", color = if (ok) Green else Muted) }
+                }) { Text("Save") }
             },
             dismissButton = {
                 Row {
@@ -936,7 +891,7 @@ fun SettingsScreen() {
                         Tg.clearCustomKeys()
                         customOn = false; keysSaved = true; keysDialog = false
                     }) { Text("Remove", color = Danger) }
-                    TextButton(onClick = { keysDialog = false }) { Text("Cancel", color = Green) }
+                    TextButton(onClick = { keysDialog = false }) { Text("Cancel") }
                 }
             },
         )
@@ -945,7 +900,7 @@ fun SettingsScreen() {
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            containerColor = Color.White,
+            icon = { Icon(Icons.AutoMirrored.Rounded.Logout, null) },
             title = { Text("Log out?") },
             text = { Text("This removes your Telegram session and the download list from this device.") },
             confirmButton = {
@@ -955,7 +910,7 @@ fun SettingsScreen() {
                     scope.launch { runCatching { Tg.logout() } }
                 }) { Text("Log out", color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel", color = Green) } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
     }
 }
