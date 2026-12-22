@@ -73,3 +73,6 @@ Add `TG_API_ID` and `TG_API_HASH` under **Settings → Secrets and variables →
 Every build is signed with `app/ci.keystore`, so updates install over older builds with no setup. The key is public, so only install APKs from this repository.
 
 </details>
+
+
+> TG Downloader is an independent third-party application and is not affiliated with or endorsed by Telegram.
